@@ -291,7 +291,8 @@ bool ProjectController::restoreCheckpoint(const QString& projectId, const QStrin
         emit statusMessage(QStringLiteral("Opened checkpoint, but recovery could not be refreshed. "
                                           "Save As to keep this work."));
     } else {
-        emit statusMessage(QStringLiteral("Opened checkpoint as unsaved work. Save As to keep it."));
+        emit statusMessage(
+            QStringLiteral("Opened checkpoint as unsaved work. Save As to keep it."));
     }
     return true;
 }

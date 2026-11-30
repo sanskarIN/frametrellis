@@ -42,6 +42,7 @@ qt_add_qml_module(ft_ui
         qml/dialogs/TitleDialog.qml
         qml/dialogs/TimelineReviewDialog.qml
         qml/dialogs/ProjectBundleDialog.qml
+        qml/dialogs/RelinkReviewDialog.qml
         qml/dialogs/WelcomeOverlay.qml
         qml/panels/ClipItem.qml
         qml/panels/InspectorPanel.qml
@@ -61,6 +62,7 @@ qt_add_qml_module(ft_ui
         playback_controller.cpp playback_controller.h
         project_controller.cpp project_controller.h
         project_bundle_controller.cpp project_bundle_controller.h
+        relink_review_controller.cpp relink_review_controller.h
         thumbnail_provider.cpp thumbnail_provider.h
         waveform_provider.cpp waveform_provider.h
         timeline_controller.cpp timeline_controller.h

@@ -28,8 +28,8 @@ bool writeWav(const QString& path, int samples = 4800)
     stream.writeRawData("RIFF", 4);
     stream << quint32(36 + bytes);
     stream.writeRawData("WAVEfmt ", 8);
-    stream << quint32(16) << quint16(1) << quint16(2) << quint32(48000)
-           << quint32(48000 * 4) << quint16(4) << quint16(16);
+    stream << quint32(16) << quint16(1) << quint16(2) << quint32(48000) << quint32(48000 * 4)
+           << quint16(4) << quint16(16);
     stream.writeRawData("data", 4);
     stream << bytes;
     const QByteArray silence(bytes, '\0');
@@ -76,38 +76,33 @@ class RelinkReviewTest : public QObject
     Q_OBJECT
 
 private slots:
-    void initTestCase()
-    {
-        QVERIFY(engine::MltRuntime::initialize());
-    }
+    void initTestCase() { QVERIFY(engine::MltRuntime::initialize()); }
 
     void scoringIsDeterministicAndConsidersIndependentEvidence()
     {
-        MediaAsset asset = offline(QStringLiteral("track"),
-                                   QStringLiteral("/old/sessions/scene.WAV"));
+        MediaAsset asset =
+            offline(QStringLiteral("track"), QStringLiteral("/old/sessions/scene.WAV"));
         asset.info.fileSize = 12345;
         const QDateTime modified = QDateTime::fromMSecsSinceEpoch(1'700'000'123'456);
         asset.info.lastModified = modified;
         QStringList evidence;
-        const int exact = scoreCandidate(asset, QStringLiteral("/new/sessions/scene.wav"),
-                                         12345, modified, &evidence);
+        const int exact = scoreCandidate(asset, QStringLiteral("/new/sessions/scene.wav"), 12345,
+                                         modified, &evidence);
         QCOMPARE(exact, 106);
         QCOMPARE(evidence.size(), 5);
-        const int renamed = scoreCandidate(asset, QStringLiteral("/different/scene.aif"),
-                                           12345, modified);
+        const int renamed =
+            scoreCandidate(asset, QStringLiteral("/different/scene.aif"), 12345, modified);
         QVERIFY(renamed < exact);
-        const int different = scoreCandidate(asset, QStringLiteral("/other/voice.aif"),
-                                             20000, modified.addSecs(2));
+        const int different =
+            scoreCandidate(asset, QStringLiteral("/other/voice.aif"), 20000, modified.addSecs(2));
         QVERIFY(different < renamed);
         QCOMPARE(scoreCandidate(asset, QString(), 0, {}), 0);
-        QCOMPARE(scoreCandidate(asset, QStringLiteral("/new/scene.wav"),
-                                0, {}, nullptr), 68);
+        QCOMPARE(scoreCandidate(asset, QStringLiteral("/new/scene.wav"), 0, {}, nullptr), 68);
     }
 
     void ignoresUnknownImportFingerprints()
     {
-        MediaAsset asset = offline(QStringLiteral("a"),
-                                   QStringLiteral("/old/scene.wav"));
+        MediaAsset asset = offline(QStringLiteral("a"), QStringLiteral("/old/scene.wav"));
         const int score = scoreCandidate(asset, QStringLiteral("/new/scene.wav"), 50,
                                          QDateTime::currentDateTimeUtc());
         QCOMPARE(score, 68);
@@ -115,14 +110,12 @@ private slots:
 
     void wholeSecondTimestampsKeepLegacyPrecision()
     {
-        MediaAsset asset = offline(QStringLiteral("a"),
-                                   QStringLiteral("/old/scene.wav"));
+        MediaAsset asset = offline(QStringLiteral("a"), QStringLiteral("/old/scene.wav"));
         const auto time = QDateTime::fromMSecsSinceEpoch(1'700'000'000'000);
         asset.info.lastModified = time;
-        QCOMPARE(scoreCandidate(asset, QStringLiteral("/new/scene.wav"), 0,
-                                time.addMSecs(700)), 80);
-        QCOMPARE(scoreCandidate(asset, QStringLiteral("/new/scene.wav"), 0,
-                                time.addSecs(1)), 68);
+        QCOMPARE(scoreCandidate(asset, QStringLiteral("/new/scene.wav"), 0, time.addMSecs(700)),
+                 80);
+        QCOMPARE(scoreCandidate(asset, QStringLiteral("/new/scene.wav"), 0, time.addSecs(1)), 68);
     }
 
     void emptyProjectRequiresNoSearchFolder()
@@ -138,8 +131,7 @@ private slots:
 
     void unavailableFolderIsRejectedWithoutEditing()
     {
-        const Project project = withMissing(QStringLiteral("a"),
-                                             QStringLiteral("scene.wav"));
+        const Project project = withMissing(QStringLiteral("a"), QStringLiteral("scene.wav"));
         const Project before = project;
         const auto result = scan(project, QStringLiteral("/folder/that/does/not/exist"));
         QVERIFY(!result);
@@ -223,8 +215,7 @@ private slots:
     void cancellationAndLimitsFailClosed()
     {
         const Project project = withMissing(QStringLiteral("a"), QStringLiteral("scene.wav"));
-        const auto cancelled = scan(project, QStringLiteral("/unused"), {},
-                                    [] { return true; });
+        const auto cancelled = scan(project, QStringLiteral("/unused"), {}, [] { return true; });
         QVERIFY(!cancelled);
         QCOMPARE(cancelled.error().code, ErrorCode::Cancelled);
         Options options;
@@ -312,8 +303,7 @@ private slots:
 
     void exactCaseIndependentScoringUsesCanonicalFilenames()
     {
-        MediaAsset asset = offline(QStringLiteral("a"),
-                                   QStringLiteral("/old/PHOTO.WAV"));
+        MediaAsset asset = offline(QStringLiteral("a"), QStringLiteral("/old/PHOTO.WAV"));
         const int score = scoreCandidate(asset, QStringLiteral("/new/photo.wav"), 0, {});
         QCOMPARE(score, 68);
     }

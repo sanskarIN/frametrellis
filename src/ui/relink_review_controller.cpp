@@ -83,8 +83,8 @@ QString issueText(const media::relink_review::Candidate& candidate)
 
 } // namespace
 
-RelinkReviewController::RelinkReviewController(ProjectController* project,
-                                               MediaController* media, QObject* parent)
+RelinkReviewController::RelinkReviewController(ProjectController* project, MediaController* media,
+                                               QObject* parent)
     : QObject(parent)
     , m_project(project)
     , m_media(media)
@@ -113,9 +113,9 @@ int RelinkReviewController::remainingCount() const
         if (m_applied.contains(entry.assetId)) {
             continue;
         }
-        const bool hasChoice = std::any_of(
-            entry.candidates.begin(), entry.candidates.end(),
-            [](const auto& candidate) { return candidate.compatible; });
+        const bool hasChoice =
+            std::any_of(entry.candidates.begin(), entry.candidates.end(),
+                        [](const auto& candidate) { return candidate.compatible; });
         if (hasChoice) {
             ++count;
         }
@@ -183,8 +183,7 @@ bool RelinkReviewController::scanFolder(const QString& pathOrUrl)
     }
     const QString directory = normalized(pathOrUrl);
     const QFileInfo root(directory);
-    if (directory.isEmpty() || !root.isDir() || !root.isReadable() ||
-        root.isSymLink()) {
+    if (directory.isEmpty() || !root.isDir() || !root.isReadable() || root.isSymLink()) {
         setFailure(QStringLiteral("Choose a readable local folder, not a symbolic link."));
         return false;
     }
@@ -200,38 +199,34 @@ bool RelinkReviewController::scanFolder(const QString& pathOrUrl)
     emit reviewChanged();
 
     // Workers only access immutable value snapshots, never QObject pointers.
-    auto* watcher =
-        new QFutureWatcher<Result<media::relink_review::Report>>(this);
-    connect(watcher, &QFutureWatcherBase::finished, this,
-            [this, watcher, generation] {
-                const auto result = watcher->result();
-                watcher->deleteLater();
-                if (generation != m_generation) {
-                    return;
-                }
-                m_cancel.reset();
-                setBusy(false);
-                if (!result) {
-                    m_report.reset();
-                    m_status.clear();
-                    m_error = result.error().message;
-                    emit reviewChanged();
-                    if (result.error().code != ErrorCode::Cancelled) {
-                        emit errorOccurred(QStringLiteral("Media relink review"),
-                                           result.error().message);
-                    }
-                    return;
-                }
-                if (result->projectId != m_project->project().id()) {
-                    setFailure(QStringLiteral("The project changed during the scan."));
-                    return;
-                }
-                publishResult(*result);
-            });
+    auto* watcher = new QFutureWatcher<Result<media::relink_review::Report>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, generation] {
+        const auto result = watcher->result();
+        watcher->deleteLater();
+        if (generation != m_generation) {
+            return;
+        }
+        m_cancel.reset();
+        setBusy(false);
+        if (!result) {
+            m_report.reset();
+            m_status.clear();
+            m_error = result.error().message;
+            emit reviewChanged();
+            if (result.error().code != ErrorCode::Cancelled) {
+                emit errorOccurred(QStringLiteral("Media relink review"), result.error().message);
+            }
+            return;
+        }
+        if (result->projectId != m_project->project().id()) {
+            setFailure(QStringLiteral("The project changed during the scan."));
+            return;
+        }
+        publishResult(*result);
+    });
     watcher->setFuture(QtConcurrent::run([snapshot, directory, cancelled] {
-        return media::relink_review::scan(
-            snapshot, directory, {},
-            [cancelled] { return cancelled->load(); });
+        return media::relink_review::scan(snapshot, directory, {},
+                                          [cancelled] { return cancelled->load(); });
     }));
     return true;
 }
@@ -285,8 +280,7 @@ void RelinkReviewController::rebuildView()
         row.insert(QStringLiteral("applied"), applied);
         const MediaAsset* live = m_project->project().asset(id);
         const bool stillMissing =
-            live && (live->status == MediaStatus::Missing ||
-                     !QFileInfo(live->filePath).isFile());
+            live && (live->status == MediaStatus::Missing || !QFileInfo(live->filePath).isFile());
         row.insert(QStringLiteral("stillMissing"), stillMissing);
         row.insert(QStringLiteral("readOnly"), !stillMissing || applied);
         int compatible = 0;
@@ -303,7 +297,7 @@ void RelinkReviewController::rebuildView()
 }
 
 QVariantMap RelinkReviewController::inspectCandidate(const QString& assetId,
-                                                      const QString& pathOrUrl) const
+                                                     const QString& pathOrUrl) const
 {
     QVariantMap view;
     if (!ownsCurrentProject()) {
@@ -325,11 +319,10 @@ QVariantMap RelinkReviewController::inspectCandidate(const QString& assetId,
     view.insert(QStringLiteral("evidence"), choice->reasons);
     view.insert(QStringLiteral("fileSize"), prettyBytes(choice->bytes));
     view.insert(QStringLiteral("codec"), choice->probed.videoCodec.isEmpty()
-                                      ? choice->probed.audioCodec
-                                      : choice->probed.videoCodec);
+                                             ? choice->probed.audioCodec
+                                             : choice->probed.videoCodec);
     const auto validation =
-        media::relink_review::validateChoice(m_project->project(), *m_report,
-                                             assetId, path);
+        media::relink_review::validateChoice(m_project->project(), *m_report, assetId, path);
     view.insert(QStringLiteral("ready"), static_cast<bool>(validation));
     if (!validation) {
         view.insert(QStringLiteral("error"), validation.error().message);
@@ -337,8 +330,7 @@ QVariantMap RelinkReviewController::inspectCandidate(const QString& assetId,
     return view;
 }
 
-bool RelinkReviewController::relinkCandidate(const QString& assetId,
-                                              const QString& pathOrUrl)
+bool RelinkReviewController::relinkCandidate(const QString& assetId, const QString& pathOrUrl)
 {
     if (m_busy || !ownsCurrentProject()) {
         setFailure(QStringLiteral("The review is not ready for applying changes."));
@@ -350,8 +342,7 @@ bool RelinkReviewController::relinkCandidate(const QString& assetId,
     }
     const QString path = normalized(pathOrUrl);
     const auto valid =
-        media::relink_review::validateChoice(m_project->project(), *m_report,
-                                             assetId, path);
+        media::relink_review::validateChoice(m_project->project(), *m_report, assetId, path);
     if (!valid) {
         setFailure(valid.error().message);
         return false;
@@ -407,8 +398,9 @@ int RelinkReviewController::applyUniqueCandidates()
         }
     }
     if (applied > 0) {
-        m_status = QStringLiteral("Relinked %1 uniquely matched source(s). Every change is undoable.")
-                       .arg(applied);
+        m_status =
+            QStringLiteral("Relinked %1 uniquely matched source(s). Every change is undoable.")
+                .arg(applied);
         emit reviewChanged();
         emit statusMessage(m_status);
     }
@@ -479,20 +471,18 @@ bool RelinkReviewController::exportJson(const QString& pathOrUrl, bool includePa
         return false;
     }
     const QString path = approvedExportPath(pathOrUrl);
-    if (path.isEmpty() || QFileInfo(path).suffix().compare(
-                              QStringLiteral("json"), Qt::CaseInsensitive) != 0) {
+    if (path.isEmpty() ||
+        QFileInfo(path).suffix().compare(QStringLiteral("json"), Qt::CaseInsensitive) != 0) {
         setFailure(QStringLiteral("Choose a new .json filename outside project and media files."));
         return false;
     }
-    const QByteArray bytes =
-        QJsonDocument(media::relink_review::toJson(*m_report, includePaths))
-            .toJson(QJsonDocument::Indented);
+    const QByteArray bytes = QJsonDocument(media::relink_review::toJson(*m_report, includePaths))
+                                 .toJson(QJsonDocument::Indented);
     if (!writeNewFile(path, bytes)) {
         return false;
     }
     m_error.clear();
-    m_status = QStringLiteral("Exported the relink review to %1.")
-                   .arg(QFileInfo(path).fileName());
+    m_status = QStringLiteral("Exported the relink review to %1.").arg(QFileInfo(path).fileName());
     emit statusMessage(m_status);
     emit reviewChanged();
     return true;
@@ -505,42 +495,37 @@ bool RelinkReviewController::exportCsv(const QString& pathOrUrl, bool includePat
         return false;
     }
     const QString path = approvedExportPath(pathOrUrl);
-    if (path.isEmpty() || QFileInfo(path).suffix().compare(
-                              QStringLiteral("csv"), Qt::CaseInsensitive) != 0) {
+    if (path.isEmpty() ||
+        QFileInfo(path).suffix().compare(QStringLiteral("csv"), Qt::CaseInsensitive) != 0) {
         setFailure(QStringLiteral("Choose a new .csv filename outside project and media files."));
         return false;
     }
     QStringList lines;
-    lines << csvRow({QStringLiteral("Asset ID"), QStringLiteral("Source name"),
-                     QStringLiteral("Media kind"), QStringLiteral("Clip uses"),
-                     QStringLiteral("Status"), QStringLiteral("Candidate name"),
-                     QStringLiteral("Compatibility"), QStringLiteral("Match score"),
-                     QStringLiteral("Size bytes"), QStringLiteral("Evidence"),
-                     QStringLiteral("Warnings"),
-                     includePaths ? QStringLiteral("Candidate path")
-                                  : QStringLiteral("Path omitted")});
+    lines << csvRow(
+        {QStringLiteral("Asset ID"), QStringLiteral("Source name"), QStringLiteral("Media kind"),
+         QStringLiteral("Clip uses"), QStringLiteral("Status"), QStringLiteral("Candidate name"),
+         QStringLiteral("Compatibility"), QStringLiteral("Match score"),
+         QStringLiteral("Size bytes"), QStringLiteral("Evidence"), QStringLiteral("Warnings"),
+         includePaths ? QStringLiteral("Candidate path") : QStringLiteral("Path omitted")});
     for (const auto& entry : m_report->entries) {
         if (entry.candidates.empty()) {
             lines << csvRow({entry.assetId, entry.label, mediaKindToString(entry.kind),
                              QString::number(entry.clipUses),
-                             media::relink_review::stateName(entry.state),
-                             QString(), QString(), QString(), QString(),
-                             QString(), entry.message, QString()});
+                             media::relink_review::stateName(entry.state), QString(), QString(),
+                             QString(), QString(), QString(), entry.message, QString()});
         }
         for (const auto& candidate : entry.candidates) {
             lines << csvRow({entry.assetId, entry.label, mediaKindToString(entry.kind),
                              QString::number(entry.clipUses),
-                             media::relink_review::stateName(entry.state),
-                             candidate.filename, boolText(candidate.compatible),
-                             QString::number(candidate.score),
+                             media::relink_review::stateName(entry.state), candidate.filename,
+                             boolText(candidate.compatible), QString::number(candidate.score),
                              QString::number(candidate.bytes),
-                             candidate.reasons.join(QStringLiteral("; ")),
-                             issueText(candidate),
+                             candidate.reasons.join(QStringLiteral("; ")), issueText(candidate),
                              includePaths ? candidate.path : QString()});
         }
     }
-    const QByteArray payload = (lines.join(QStringLiteral("\r\n")) +
-                                QStringLiteral("\r\n")).toUtf8();
+    const QByteArray payload =
+        (lines.join(QStringLiteral("\r\n")) + QStringLiteral("\r\n")).toUtf8();
     if (!writeNewFile(path, payload)) {
         return false;
     }

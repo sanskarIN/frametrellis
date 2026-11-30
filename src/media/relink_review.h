@@ -22,15 +22,7 @@ inline constexpr int kMaxReviewCandidatesPerAsset = 12;
 inline constexpr int kMaxReviewAssets = 500;
 inline constexpr int kMaxProbes = 256;
 
-enum class MatchState {
-    NoMatch,
-    Review,
-    Unique,
-    Ambiguous,
-    ProbeFailed,
-    Unreadable,
-    Truncated
-};
+enum class MatchState { NoMatch, Review, Unique, Ambiguous, ProbeFailed, Unreadable, Truncated };
 
 struct Candidate
 {

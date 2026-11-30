@@ -66,7 +66,7 @@ public:
     Q_INVOKABLE int applyUniqueCandidates();
     /// Recheck a proposed mapping without modifying project or source files.
     Q_INVOKABLE QVariantMap inspectCandidate(const QString& assetId,
-                                              const QString& pathOrUrl) const;
+                                             const QString& pathOrUrl) const;
     /// Copy a text summary with no original path disclosures.
     Q_INVOKABLE bool copySummary();
     /// Save the read-only plan, without overwriting existing files.

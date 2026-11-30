@@ -33,7 +33,10 @@ QString normalizedName(const QString& path)
 
 QString normalizedStem(const QString& path)
 {
-    return QFileInfo(path).completeBaseName().normalized(QString::NormalizationForm_C).toCaseFolded();
+    return QFileInfo(path)
+        .completeBaseName()
+        .normalized(QString::NormalizationForm_C)
+        .toCaseFolded();
 }
 
 QString normalizedSuffix(const QString& path)
@@ -134,8 +137,8 @@ bool validOptions(const Options& options)
 {
     return options.maxAssets > 0 && options.maxAssets <= kMaxReviewAssets &&
            options.maxCandidatesPerAsset > 0 &&
-           options.maxCandidatesPerAsset <= kMaxReviewCandidatesPerAsset &&
-           options.maxProbes > 0 && options.maxProbes <= kMaxProbes;
+           options.maxCandidatesPerAsset <= kMaxReviewCandidatesPerAsset && options.maxProbes > 0 &&
+           options.maxProbes <= kMaxProbes;
 }
 
 struct FileRecord
@@ -193,8 +196,7 @@ QStringList independentWarnings(const MediaAsset& missing, const MediaInfo& info
                                 const FileRecord& file)
 {
     QStringList warnings;
-    if (missing.info.fileSize > 0 && info.fileSize > 0 &&
-        missing.info.fileSize != info.fileSize) {
+    if (missing.info.fileSize > 0 && info.fileSize > 0 && missing.info.fileSize != info.fileSize) {
         warnings << QStringLiteral("File size differs from the imported source.");
     }
     if (missing.info.lastModified.isValid() &&
@@ -215,29 +217,27 @@ QStringList independentWarnings(const MediaAsset& missing, const MediaInfo& info
         missing.info.audioSampleRate != info.audioSampleRate) {
         warnings << QStringLiteral("Audio sample rate has changed.");
     }
-    if (missing.info.kind == MediaKind::Video &&
-        missing.info.frameRate.isPositive() && info.frameRate.isPositive() &&
-        !(missing.info.frameRate == info.frameRate)) {
+    if (missing.info.kind == MediaKind::Video && missing.info.frameRate.isPositive() &&
+        info.frameRate.isPositive() && !(missing.info.frameRate == info.frameRate)) {
         warnings << QStringLiteral("Native frame rate differs from the imported source.");
     }
     if (missing.info.durationUs > 0 && info.durationUs > 0 &&
         missing.info.durationUs != info.durationUs) {
         warnings << QStringLiteral("Source duration has changed.");
     }
-    if (missing.info.videoCodec != info.videoCodec &&
-        !missing.info.videoCodec.isEmpty() && !info.videoCodec.isEmpty()) {
+    if (missing.info.videoCodec != info.videoCodec && !missing.info.videoCodec.isEmpty() &&
+        !info.videoCodec.isEmpty()) {
         warnings << QStringLiteral("Video codec has changed.");
     }
-    if (missing.info.audioCodec != info.audioCodec &&
-        !missing.info.audioCodec.isEmpty() && !info.audioCodec.isEmpty()) {
+    if (missing.info.audioCodec != info.audioCodec && !missing.info.audioCodec.isEmpty() &&
+        !info.audioCodec.isEmpty()) {
         warnings << QStringLiteral("Audio codec has changed.");
     }
     return warnings;
 }
 
 bool validateAgainstTimeline(const Project& project, const MediaAsset& original,
-                             const FileRecord& file, const MediaInfo& info,
-                             QStringList* warnings)
+                             const FileRecord& file, const MediaInfo& info, QStringList* warnings)
 {
     if (info.kind != original.info.kind) {
         warnings->append(QStringLiteral("The file has a different media kind."));
@@ -501,8 +501,8 @@ Result<Report> scan(const Project& project, const QString& directory, const Opti
         int failed = 0;
         int wrongKind = 0;
         int unsuitable = 0;
-        const int visible = maxCount(options.maxCandidatesPerAsset,
-                                     static_cast<int>(sorted.size()));
+        const int visible =
+            maxCount(options.maxCandidatesPerAsset, static_cast<int>(sorted.size()));
         for (int i = 0; i < visible; ++i) {
             if (cancelled(cancel)) {
                 return makeError(ErrorCode::Cancelled, QStringLiteral("Relink review cancelled."));
@@ -537,14 +537,12 @@ Result<Report> scan(const Project& project, const QString& directory, const Opti
             candidate.modified = file.modified;
             candidate.bytes = file.bytes;
             candidate.probed = info;
-            candidate.score = scoreCandidate(asset, file.path, file.bytes,
-                                             file.modified, &candidate.reasons);
+            candidate.score =
+                scoreCandidate(asset, file.path, file.bytes, file.modified, &candidate.reasons);
             candidate.exactFilename = file.name == name;
             candidate.matchingStem = file.stem == stem;
-            candidate.matchingSize = asset.info.fileSize > 0 &&
-                                     asset.info.fileSize == file.bytes;
-            candidate.matchingTimestamp = timestampMatches(asset.info.lastModified,
-                                                            file.modified);
+            candidate.matchingSize = asset.info.fileSize > 0 && asset.info.fileSize == file.bytes;
+            candidate.matchingTimestamp = timestampMatches(asset.info.lastModified, file.modified);
             candidate.warnings = independentWarnings(asset, info, file);
             if (info.kind != asset.info.kind) {
                 candidate.warnings.prepend(QStringLiteral("Media kind is incompatible."));
@@ -563,7 +561,8 @@ Result<Report> scan(const Project& project, const QString& directory, const Opti
         }
         if (static_cast<int>(sorted.size()) > visible) {
             result.truncated = true;
-            entry.message = QStringLiteral("Additional matches were hidden by the candidate limit.");
+            entry.message =
+                QStringLiteral("Additional matches were hidden by the candidate limit.");
         }
         std::sort(entry.candidates.begin(), entry.candidates.end(), candidateLess);
         int good = 0;
@@ -596,8 +595,8 @@ Result<Report> scan(const Project& project, const QString& directory, const Opti
             entry.message = stateMessage(entry.state);
         }
         if (unsuitable > 0) {
-            entry.message += QStringLiteral(" %1 failed timeline compatibility checks.")
-                                 .arg(unsuitable);
+            entry.message +=
+                QStringLiteral(" %1 failed timeline compatibility checks.").arg(unsuitable);
         }
         result.entries.push_back(std::move(entry));
         ++result.examinedAssets;
@@ -624,8 +623,8 @@ Result<Report> scan(const Project& project, const QString& directory, const Opti
     }
     if (result.skippedBudget > 0) {
         result.truncated = true;
-        result.warnings.append(QStringLiteral(
-            "Probe, candidate or asset budget reached; try a smaller folder."));
+        result.warnings.append(
+            QStringLiteral("Probe, candidate or asset budget reached; try a smaller folder."));
     }
     return result;
 }
@@ -695,8 +694,7 @@ QJsonObject toJson(const Report& report, bool includePaths)
     return root;
 }
 
-std::optional<Candidate> findCandidate(const Report& report, const Id& assetId,
-                                       const QString& path)
+std::optional<Candidate> findCandidate(const Report& report, const Id& assetId, const QString& path)
 {
     const QString wanted = canonicalMediaKey(path);
     for (const Entry& entry : report.entries) {
@@ -713,8 +711,8 @@ std::optional<Candidate> findCandidate(const Report& report, const Id& assetId,
     return std::nullopt;
 }
 
-Result<MediaAsset> validateChoice(const Project& current, const Report& report,
-                                  const Id& assetId, const QString& path)
+Result<MediaAsset> validateChoice(const Project& current, const Report& report, const Id& assetId,
+                                  const QString& path)
 {
     if (current.id() != report.projectId) {
         return makeError(ErrorCode::Conflict,
@@ -722,8 +720,7 @@ Result<MediaAsset> validateChoice(const Project& current, const Report& report,
     }
     const MediaAsset* original = current.asset(assetId);
     if (!original || !isCurrentlyOffline(*original)) {
-        return makeError(ErrorCode::Conflict,
-                         QStringLiteral("That media is no longer offline."));
+        return makeError(ErrorCode::Conflict, QStringLiteral("That media is no longer offline."));
     }
     const Entry* entry = nullptr;
     for (const Entry& item : report.entries) {
@@ -732,8 +729,7 @@ Result<MediaAsset> validateChoice(const Project& current, const Report& report,
             break;
         }
     }
-    if (!entry || original->filePath != entry->missingPath ||
-        original->info != entry->expected) {
+    if (!entry || original->filePath != entry->missingPath || original->info != entry->expected) {
         return makeError(ErrorCode::Conflict,
                          QStringLiteral("Media metadata changed; scan again before relinking."));
     }
@@ -788,8 +784,8 @@ QString describe(const Report& report, int maxEntries)
         lines << QStringLiteral("WARNING: discovery was truncated. Do not infer uniqueness.");
     }
     lines << QString();
-    const int count = std::min(maxCount(maxEntries, kMaxReviewAssets),
-                               static_cast<int>(report.entries.size()));
+    const int count =
+        std::min(maxCount(maxEntries, kMaxReviewAssets), static_cast<int>(report.entries.size()));
     for (int i = 0; i < count; ++i) {
         const Entry& entry = report.entries.at(static_cast<std::size_t>(i));
         lines << QStringLiteral("%1. %2 [%3; %4 clip uses]")
@@ -797,8 +793,8 @@ QString describe(const Report& report, int maxEntries)
                      .arg(safeName(entry.label), stateName(entry.state))
                      .arg(entry.clipUses);
         for (const Candidate& candidate : entry.candidates) {
-            const QString compatibility =
-                candidate.compatible ? QStringLiteral("compatible") : QStringLiteral("incompatible");
+            const QString compatibility = candidate.compatible ? QStringLiteral("compatible")
+                                                               : QStringLiteral("incompatible");
             lines << QStringLiteral("    %1 [%2; score %3; %4 bytes]")
                          .arg(safeName(candidate.filename), compatibility)
                          .arg(candidate.score)

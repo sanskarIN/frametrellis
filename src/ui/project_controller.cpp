@@ -4,7 +4,10 @@
 
 #include "core/logging.h"
 #include "core/timecode.h"
+#include "project/project_checkpoints.h"
+#include "project/project_diff.h"
 #include "project/project_serializer.h"
+#include "project/timeline_review.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -201,6 +204,115 @@ bool ProjectController::renameProject(const QString& newName)
     return true;
 }
 
+QString ProjectController::checkpointDirectory()
+{
+    const QString root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return root.isEmpty() ? QString() : QDir(root).filePath(QStringLiteral("checkpoints"));
+}
+
+QVariantMap ProjectController::checkpointHistory() const
+{
+    const auto history = checkpoints::Store(checkpointDirectory()).list(project().id());
+    if (!history) {
+        return {{QStringLiteral("error"), history.error().toString()}};
+    }
+    QVariantList entries;
+    for (const checkpoints::Entry& entry : history->entries) {
+        entries.append(QVariantMap{
+            {QStringLiteral("id"), entry.id},
+            {QStringLiteral("label"), entry.label},
+            {QStringLiteral("projectName"), entry.projectName},
+            {QStringLiteral("originalPath"), entry.originalPath},
+            {QStringLiteral("createdAt"), entry.createdAt.toUTC().toString(Qt::ISODateWithMs)},
+            {QStringLiteral("displayDate"),
+             QLocale().toString(entry.createdAt.toLocalTime(), QLocale::ShortFormat)},
+            {QStringLiteral("bytes"), entry.bytes},
+            {QStringLiteral("readable"), entry.readable},
+            {QStringLiteral("error"), entry.error},
+        });
+    }
+    return {{QStringLiteral("projectId"), project().id()},
+            {QStringLiteral("entries"), entries},
+            {QStringLiteral("limit"), checkpoints::kMaxCheckpointsPerProject},
+            {QStringLiteral("truncated"), history->truncated}};
+}
+
+bool ProjectController::createCheckpoint(const QString& label)
+{
+    const auto saved =
+        checkpoints::Store(checkpointDirectory()).create(project(), label, m_document->filePath());
+    if (!saved) {
+        reportError(QStringLiteral("Could not create checkpoint"), saved.error());
+        return false;
+    }
+    emit statusMessage(QStringLiteral("Created checkpoint: %1.").arg(saved->label));
+    return true;
+}
+
+QVariantMap ProjectController::compareCheckpoint(const QString& projectId,
+                                                 const QString& checkpointId) const
+{
+    if (projectId != project().id()) {
+        return {{QStringLiteral("error"), QStringLiteral("The current project has changed.")}};
+    }
+    const auto previous =
+        checkpoints::Store(checkpointDirectory()).restore(projectId, checkpointId);
+    if (!previous) {
+        return {{QStringLiteral("error"), previous.error().toString()}};
+    }
+    const auto report = project_diff::compare(*previous, project());
+    if (!report) {
+        return {{QStringLiteral("error"), report.error().toString()}};
+    }
+    return project_diff::toJson(*report).toVariantMap();
+}
+
+bool ProjectController::restoreCheckpoint(const QString& projectId, const QString& checkpointId)
+{
+    // The confirmation dialog may have been open while the project was
+    // replaced. Never apply a stale checkpoint selection to a different ID.
+    if (projectId != project().id()) {
+        emit errorOccurred(QStringLiteral("Could not open checkpoint"),
+                           QStringLiteral("The current project has changed."));
+        return false;
+    }
+    auto restored = checkpoints::Store(checkpointDirectory()).restore(projectId, checkpointId);
+    if (!restored) {
+        reportError(QStringLiteral("Could not open checkpoint"), restored.error());
+        return false;
+    }
+    auto document = std::make_unique<ProjectDocument>(std::move(restored).value());
+    document->refreshMediaStatus();
+    document->markModified();
+    const QString originalPath = m_document->filePath();
+    // Retain same-ID recovery state until replacement autosave is committed.
+    adopt(std::move(document), true);
+    if (!writeAutosave(originalPath)) {
+        emit statusMessage(QStringLiteral("Opened checkpoint, but recovery could not be refreshed. "
+                                          "Save As to keep this work."));
+    } else {
+        emit statusMessage(QStringLiteral("Opened checkpoint as unsaved work. Save As to keep it."));
+    }
+    return true;
+}
+
+bool ProjectController::removeCheckpoint(const QString& projectId, const QString& checkpointId)
+{
+    if (projectId != project().id()) {
+        emit errorOccurred(QStringLiteral("Could not remove checkpoint"),
+                           QStringLiteral("The current project has changed."));
+        return false;
+    }
+    const Status removed =
+        checkpoints::Store(checkpointDirectory()).remove(projectId, checkpointId);
+    if (!removed) {
+        reportError(QStringLiteral("Could not remove checkpoint"), removed.error());
+        return false;
+    }
+    emit statusMessage(QStringLiteral("Removed checkpoint."));
+    return true;
+}
+
 bool ProjectController::save()
 {
     if (!m_document->hasFilePath()) {
@@ -303,6 +415,27 @@ bool ProjectController::exportClipListCsv(const QString& pathOrUrl)
         return false;
     }
     emit statusMessage(QStringLiteral("Saved timeline clip list as CSV."));
+    return true;
+}
+
+QVariantMap ProjectController::timelineReview() const
+{
+    const auto report = timeline_review::build(project());
+    if (!report) {
+        return {{QStringLiteral("error"), report.error().toString()}};
+    }
+    return timeline_review::toJson(*report, 200).toVariantMap();
+}
+
+bool ProjectController::exportTimelineReview(const QString& pathOrUrl)
+{
+    const QString path = localPath(pathOrUrl);
+    const Status saved = timeline_review::save(project(), path, m_document->filePath());
+    if (!saved) {
+        reportError(QStringLiteral("Could not export the timeline review"), saved.error());
+        return false;
+    }
+    emit statusMessage(QStringLiteral("Saved timeline review."));
     return true;
 }
 

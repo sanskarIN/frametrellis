@@ -132,14 +132,15 @@ bool ProjectBundleController::createBundle(const QString& parentPath, const QStr
             if (!bundle) {
                 return bundle.error();
             }
-            return QVariantMap{{QStringLiteral("directory"), bundle->directory},
-                               {QStringLiteral("projectFile"), bundle->projectFile},
-                               {QStringLiteral("files"), bundle->files},
-                               {QStringLiteral("size"), displayBytes(bundle->bytes)},
-                               {QStringLiteral("message"),
-                                verifyAfterCopy
-                                    ? QStringLiteral("Created and verified independent portable project.")
-                                    : QStringLiteral("Created portable project (verification skipped).")}};
+            return QVariantMap{
+                {QStringLiteral("directory"), bundle->directory},
+                {QStringLiteral("projectFile"), bundle->projectFile},
+                {QStringLiteral("files"), bundle->files},
+                {QStringLiteral("size"), displayBytes(bundle->bytes)},
+                {QStringLiteral("message"),
+                 verifyAfterCopy
+                     ? QStringLiteral("Created and verified independent portable project.")
+                     : QStringLiteral("Created portable project (verification skipped).")}};
         },
         QStringLiteral("create"));
 }
@@ -152,9 +153,8 @@ bool ProjectBundleController::estimateBundle(bool usedOnly)
     const Project snapshot = m_project->project();
     return start(
         [snapshot, usedOnly](const std::shared_ptr<WorkState>& state) -> Result<QVariantMap> {
-            const auto estimate = project_bundle::plan(
-                snapshot, project_bundle::Options{usedOnly},
-                [state] { return state->cancelled.load(); });
+            const auto estimate = project_bundle::plan(snapshot, project_bundle::Options{usedOnly},
+                                                       [state] { return state->cancelled.load(); });
             if (!estimate) {
                 return estimate.error();
             }
@@ -231,14 +231,13 @@ void ProjectBundleController::poll()
             verification.totalBytes > 0
                 ? static_cast<double>(verification.bytesProcessed) /
                       static_cast<double>(verification.totalBytes)
-                : (verification.totalFiles > 0
-                       ? static_cast<double>(verification.filesCompleted) /
-                             static_cast<double>(verification.totalFiles)
-                       : 0.0);
+                : (verification.totalFiles > 0 ? static_cast<double>(verification.filesCompleted) /
+                                                     static_cast<double>(verification.totalFiles)
+                                               : 0.0);
         const QVariantMap next{
             {QStringLiteral("operation"), m_operation},
-            {QStringLiteral("phase"), verification.ready ? QStringLiteral("verifying")
-                                                          : QStringLiteral("planning")},
+            {QStringLiteral("phase"),
+             verification.ready ? QStringLiteral("verifying") : QStringLiteral("planning")},
             {QStringLiteral("ready"), verification.ready},
             {QStringLiteral("fraction"), fraction},
             {QStringLiteral("filesCompleted"), verification.filesCompleted},
@@ -265,10 +264,9 @@ void ProjectBundleController::poll()
                   : (progress.totalBytes > 0
                          ? static_cast<double>(progress.bytesCopied) /
                                static_cast<double>(progress.totalBytes)
-                         : (progress.totalFiles > 0
-                                ? static_cast<double>(progress.filesCompleted) /
-                                      static_cast<double>(progress.totalFiles)
-                                : 0.0));
+                         : (progress.totalFiles > 0 ? static_cast<double>(progress.filesCompleted) /
+                                                          static_cast<double>(progress.totalFiles)
+                                                    : 0.0));
     const QVariantMap next{
         {QStringLiteral("operation"), m_operation},
         {QStringLiteral("phase"), phaseName(progress.phase)},

@@ -39,9 +39,8 @@ bool sourceChanged(const MediaAsset& asset, const QFileInfo& file)
         return false;
     }
     const QDateTime actual = file.lastModified();
-    return imported.time().msec() == 0
-               ? actual.toSecsSinceEpoch() != imported.toSecsSinceEpoch()
-               : actual.toMSecsSinceEpoch() != imported.toMSecsSinceEpoch();
+    return imported.time().msec() == 0 ? actual.toSecsSinceEpoch() != imported.toSecsSinceEpoch()
+                                       : actual.toMSecsSinceEpoch() != imported.toMSecsSinceEpoch();
 }
 
 bool rangeLess(const Range& a, const Range& b)
@@ -318,8 +317,8 @@ Result<Report> build(const Project& project)
             if (source->changed) {
                 ++row.changedClips;
                 ++report.changedClips;
-                addFinding(report, Finding{FindingKind::ChangedMedia, range, asset.name,
-                                           clip.id, track.id, true});
+                addFinding(report, Finding{FindingKind::ChangedMedia, range, asset.name, clip.id,
+                                           track.id, true});
             }
             // This is structural coverage: changed readable files still count.
             if (track.kind == TrackKind::Video && !track.hidden && asset.info.hasVideo) {
@@ -451,7 +450,8 @@ QByteArray toHtml(const Report& report)
         "<p>This report describes available media placements, not decoded video or audio. "
         "Uncovered ranges may be intentional. Effects, fades, transitions and opacity can "
         "change the final output. Changed readable sources remain in nominal coverage; "
-        "their recorded probe metadata may be stale. Source paths and subtitle text are omitted.</p>"
+        "their recorded probe metadata may be stale. Source paths and subtitle text are "
+        "omitted.</p>"
         "<h2>Sequence summary</h2><table><thead>");
     appendRow(html, {QStringLiteral("Measure"), QStringLiteral("Value")}, true);
     html += QStringLiteral("</thead><tbody>");
@@ -487,18 +487,16 @@ QByteArray toHtml(const Report& report)
               {QStringLiteral("Track"), QStringLiteral("Type"), QStringLiteral("Hidden"),
                QStringLiteral("Muted"), QStringLiteral("Locked"), QStringLiteral("Clips"),
                QStringLiteral("Transitions"), QStringLiteral("Unavailable"),
-               QStringLiteral("Changed"),
-               QStringLiteral("Occupied frames"), QStringLiteral("Picture frames"),
-               QStringLiteral("Audio frames")},
+               QStringLiteral("Changed"), QStringLiteral("Occupied frames"),
+               QStringLiteral("Picture frames"), QStringLiteral("Audio frames")},
               true);
     html += QStringLiteral("</thead><tbody>");
     for (const TrackSummary& track : report.tracks) {
         appendRow(html, {track.name, trackKindToString(track.kind), yesNo(track.hidden),
                          yesNo(track.muted), yesNo(track.locked), frameText(track.clips),
                          frameText(track.transitions), frameText(track.unavailableClips),
-                         frameText(track.changedClips),
-                         frameText(track.occupiedFrames), frameText(track.pictureFrames),
-                         frameText(track.audioFrames)});
+                         frameText(track.changedClips), frameText(track.occupiedFrames),
+                         frameText(track.pictureFrames), frameText(track.audioFrames)});
     }
     html += QStringLiteral("</tbody></table></div>\n<h2>Review findings</h2>");
     if (report.findings.empty()) {

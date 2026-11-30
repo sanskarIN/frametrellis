@@ -408,9 +408,10 @@ Result<Report> compare(const Project& previous, const Project& current)
         if (!storageChanged) {
             return value.name();
         }
-        return QStringLiteral("%1 — %2").arg(
-            value.name(), value.relativeMediaPaths() ? QStringLiteral("Prefer relative media paths")
-                                                    : QStringLiteral("Prefer absolute media paths"));
+        return QStringLiteral("%1 — %2").arg(value.name(),
+                                             value.relativeMediaPaths()
+                                                 ? QStringLiteral("Prefer relative media paths")
+                                                 : QStringLiteral("Prefer absolute media paths"));
     };
     addSingleton(report, Category::Project, QStringLiteral("Project"), std::move(projectFields),
                  projectDisplay(previous), projectDisplay(current));

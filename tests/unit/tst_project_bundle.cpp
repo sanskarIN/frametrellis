@@ -585,10 +585,10 @@ private slots:
         bool sawPhase = false;
         const auto bundle = create(project, dir.filePath(QStringLiteral("verified")), {}, {},
                                    [&](const Progress& progress) {
-            if (progress.phase == Phase::Verifying) {
-                sawPhase = true;
-            }
-        });
+                                       if (progress.phase == Phase::Verifying) {
+                                           sawPhase = true;
+                                       }
+                                   });
         QVERIFY(bundle);
         QVERIFY(sawPhase);
         QVERIFY(noStaging(dir.path()));
@@ -612,14 +612,15 @@ private slots:
             if (mutated || progress.phase != Phase::Verifying || progress.filesVerified != 1) {
                 return;
             }
-            const QStringList stages = QDir(dir.path()).entryList(
-                {QStringLiteral(".ft-bundle-*")},
-                QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+            const QStringList stages =
+                QDir(dir.path())
+                    .entryList({QStringLiteral(".ft-bundle-*")},
+                               QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
             if (stages.size() != 1) {
                 return;
             }
-            const QString file = QDir(dir.filePath(stages.front())).filePath(
-                QStringLiteral("media/asset-00001.png"));
+            const QString file = QDir(dir.filePath(stages.front()))
+                                     .filePath(QStringLiteral("media/asset-00001.png"));
             mutated = write(file, "corrupt!");
         });
         QVERIFY(mutated);
@@ -641,13 +642,14 @@ private slots:
         bool cancelled = false;
         bool entered = false;
         const QString destination = dir.filePath(QStringLiteral("cancelled"));
-        const auto bundle = create(project, destination, {}, [&] { return cancelled; },
-                                   [&](const Progress& progress) {
-            if (progress.phase == Phase::Verifying) {
-                entered = true;
-                cancelled = true;
-            }
-        });
+        const auto bundle = create(
+            project, destination, {}, [&] { return cancelled; },
+            [&](const Progress& progress) {
+                if (progress.phase == Phase::Verifying) {
+                    entered = true;
+                    cancelled = true;
+                }
+            });
         QVERIFY(entered);
         QVERIFY(!bundle);
         QCOMPARE(bundle.error().code, ErrorCode::Cancelled);
@@ -664,10 +666,9 @@ private slots:
         Project project = Project::createNew(QStringLiteral("Opt out"), {});
         QVERIFY(project.addAsset(image(QStringLiteral("a"), source)));
         bool sawPhase = false;
-        const auto bundle = create(project, dir.filePath(QStringLiteral("fast")),
-                                   Options{false, false}, {}, [&](const Progress& progress) {
-            sawPhase |= progress.phase == Phase::Verifying;
-        });
+        const auto bundle = create(
+            project, dir.filePath(QStringLiteral("fast")), Options{false, false}, {},
+            [&](const Progress& progress) { sawPhase |= progress.phase == Phase::Verifying; });
         QVERIFY(bundle);
         QVERIFY(!sawPhase);
         const auto verified = verify(bundle->directory);
@@ -684,10 +685,10 @@ private slots:
         Progress last;
         const auto bundle = create(empty, dir.filePath(QStringLiteral("empty")), {}, {},
                                    [&](const Progress& progress) {
-            if (progress.phase == Phase::Verifying) {
-                last = progress;
-            }
-        });
+                                       if (progress.phase == Phase::Verifying) {
+                                           last = progress;
+                                       }
+                                   });
         QVERIFY(bundle);
         QCOMPARE(last.totalVerificationFiles, 1);
         QCOMPARE(last.filesVerified, 1);

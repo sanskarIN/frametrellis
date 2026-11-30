@@ -124,8 +124,8 @@ private slots:
         QVERIFY(saved);
         const QByteArray before = readMedia(bundle->projectFile);
         checkpoints::Store store(dir.filePath(QStringLiteral("history")));
-        const auto checkpoint = store.create(*saved, QStringLiteral("First version"),
-                                             bundle->projectFile);
+        const auto checkpoint =
+            store.create(*saved, QStringLiteral("First version"), bundle->projectFile);
         QVERIFY(checkpoint);
         const auto restored = store.restore(saved->id(), checkpoint->id);
         QVERIFY(restored);
@@ -196,8 +196,8 @@ private slots:
         QVERIFY(writeMedia(source, "used"));
         Project project = Project::createNew(QStringLiteral("Source"), {});
         QVERIFY(project.addAsset(imageAsset(QStringLiteral("used"), source)));
-        QVERIFY(project.addAsset(imageAsset(QStringLiteral("unused"),
-                                           dir.filePath(QStringLiteral("missing.png")))));
+        QVERIFY(project.addAsset(
+            imageAsset(QStringLiteral("unused"), dir.filePath(QStringLiteral("missing.png")))));
         QVERIFY(addImageClip(project, QStringLiteral("used"), 0));
         const auto before = timeline_review::build(project);
         QVERIFY(before);

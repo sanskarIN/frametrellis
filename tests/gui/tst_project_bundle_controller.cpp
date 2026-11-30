@@ -73,7 +73,8 @@ private slots:
         QCOMPARE(progress.value(QStringLiteral("filesCompleted")).toInt(), 1);
         QCOMPARE(progress.value(QStringLiteral("totalFiles")).toInt(), 1);
         QCOMPARE(progress.value(QStringLiteral("fraction")).toDouble(), 1.0);
-        QCOMPARE(progress.value(QStringLiteral("processed")), progress.value(QStringLiteral("total")));
+        QCOMPARE(progress.value(QStringLiteral("processed")),
+                 progress.value(QStringLiteral("total")));
         QCOMPARE(progress.value(QStringLiteral("read")), progress.value(QStringLiteral("total")));
     }
 

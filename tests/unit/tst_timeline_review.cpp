@@ -266,10 +266,10 @@ private slots:
         }
         QVERIFY(project.addAsset(source));
         const Id trackId = project.timeline().tracks()[0].id;
-        QVERIFY(project.timeline().insertClip(trackId,
-                 clip(QStringLiteral("a"), source.id, 0, 20), project.sourceLookup()));
-        QVERIFY(project.timeline().insertClip(trackId,
-                 clip(QStringLiteral("b"), source.id, 20, 20), project.sourceLookup()));
+        QVERIFY(project.timeline().insertClip(trackId, clip(QStringLiteral("a"), source.id, 0, 20),
+                                              project.sourceLookup()));
+        QVERIFY(project.timeline().insertClip(trackId, clip(QStringLiteral("b"), source.id, 20, 20),
+                                              project.sourceLookup()));
         const Project before = project;
         const auto report = build(project);
         QVERIFY(report);

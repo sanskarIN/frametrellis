@@ -444,9 +444,8 @@ Result<Bundle> create(const Project& project, const QString& destination, Option
         // A failed or cancelled verification leaves staging for QTemporaryDir cleanup.
         progress.phase = Phase::Verifying;
         report();
-        const auto integrity = verify(
-            stage.absolutePath(), cancelled,
-            [&](const VerificationProgress& current) {
+        const auto integrity =
+            verify(stage.absolutePath(), cancelled, [&](const VerificationProgress& current) {
                 progress.filesVerified = current.filesCompleted;
                 progress.totalVerificationFiles = current.totalFiles;
                 progress.bytesVerified = current.bytesProcessed;
@@ -457,8 +456,9 @@ Result<Bundle> create(const Project& project, const QString& destination, Option
             return integrity.error();
         }
         if (!integrity->projectMatches || !integrity->problems.isEmpty()) {
-            return makeError(ErrorCode::Conflict,
-                             QStringLiteral("Copied bundle failed the pre-publication integrity check."));
+            return makeError(
+                ErrorCode::Conflict,
+                QStringLiteral("Copied bundle failed the pre-publication integrity check."));
         }
     }
     if (stopped(cancelled)) {
@@ -568,7 +568,8 @@ Result<Verification> verify(const QString& directory, const Cancel& cancelled,
         const QString path = entry.value(QStringLiteral("path")).toString();
         const qint64 size = *byteCount(entry.value(QStringLiteral("bytes")));
         if (!tracker.beginFile(size)) {
-            return makeError(ErrorCode::Internal, QStringLiteral("Invalid verification file size."));
+            return makeError(ErrorCode::Internal,
+                             QStringLiteral("Invalid verification file size."));
         }
         bool progressValid = true;
         const auto sha = hashFile(dir.filePath(path), size, cancelled, [&](qint64 amount) {

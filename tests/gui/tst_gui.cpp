@@ -4993,12 +4993,12 @@ private slots:
         QQuickItem* name = findItem(m_window->contentItem(), QStringLiteral("projectBundleName"));
         QVERIFY(name);
         QCOMPARE(name->property("text").toString(), QStringLiteral("FrameTrellis-bundle"));
-        QQuickItem* verify = findItem(m_window->contentItem(),
-                                      QStringLiteral("bundleVerifyBeforePublish"));
+        QQuickItem* verify =
+            findItem(m_window->contentItem(), QStringLiteral("bundleVerifyBeforePublish"));
         QVERIFY(verify);
         QVERIFY(verify->property("checked").toBool());
-        QQuickItem* estimate = findItem(m_window->contentItem(),
-                                        QStringLiteral("bundleEstimateSize"));
+        QQuickItem* estimate =
+            findItem(m_window->contentItem(), QStringLiteral("bundleEstimateSize"));
         QVERIFY(estimate);
         QTest::keyClick(m_window, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool());

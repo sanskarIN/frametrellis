@@ -10,12 +10,13 @@
 
 using namespace ft::project_bundle;
 
-#define CHECK(condition) do { \
-    if (!(condition)) { \
-        std::cerr << "Failed line " << __LINE__ << ": " << #condition << '\n'; \
-        std::abort(); \
-    } \
-} while (false)
+#define CHECK(condition)                                                                           \
+    do {                                                                                           \
+        if (!(condition)) {                                                                        \
+            std::cerr << "Failed line " << __LINE__ << ": " << #condition << '\n';                 \
+            std::abort();                                                                          \
+        }                                                                                          \
+    } while (false)
 
 int main()
 {

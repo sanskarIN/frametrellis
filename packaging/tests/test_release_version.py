@@ -21,6 +21,7 @@ from release_version import (  # noqa: E402
     require_v152_source_build_assets,
     require_v153_source_build_assets,
     require_v154_source_build_assets,
+    require_v160_source_build_assets,
     resolve_release_version,
 )
 
@@ -217,6 +218,39 @@ class ReleaseVersionTests(unittest.TestCase):
             capture_output=True, text=True, check=False,
         )
         self.assertNotEqual(rejected.returncode, 0)
+
+    def test_v160_has_its_own_exact_featured_release_scope(self):
+        require_v160_source_build_assets(resolve_release_version("v1.6.0", "1.6.0"))
+        for tag in ("v1.5.4", "v1.5.5", "v1.6.0-rc.1", "v1.6.1", "v2.0.0"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                require_v160_source_build_assets(
+                    resolve_release_version(tag, tag[1:].split("-")[0])
+                )
+        accepted = subprocess.run(
+            [sys.executable, str(SOURCE), "--tag", "v1.6.0",
+             "--project-version", "1.6.0", "--v160-source-build-assets"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("package_version=1.6.0", accepted.stdout)
+        self.assertIn("prerelease=false", accepted.stdout)
+        for flag in ("--windows-only-assets", "--v154-source-build-assets",
+                     "--v15-source-build-assets"):
+            with self.subTest(flag=flag):
+                rejected = subprocess.run(
+                    [sys.executable, str(SOURCE), "--tag", "v1.6.0",
+                     "--project-version", "1.6.0",
+                     "--v160-source-build-assets", flag],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertNotEqual(rejected.returncode, 0)
+        for tag in ("v1.5.4", "v1.6.0-rc.1", "v1.6.1"):
+            denied = subprocess.run(
+                [sys.executable, str(SOURCE), "--tag", tag,
+                 "--project-version", tag[1:].split("-")[0],
+                 "--v160-source-build-assets"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(denied.returncode, 0)
 
     def test_source_build_cli_requires_explicit_scope(self):
         accepted = subprocess.run(

@@ -3,20 +3,23 @@
 Release notes for each tagged version live in this folder (`vX.Y.Z.md`) and are used as the
 GitHub release description. Unreleased changes are collected in [unreleased.md](unreleased.md).
 
-## Next maintenance candidate — preparation only
+## Next featured release — preparation only
 
-**v1.5.4 is targeted for 28 November 2026; publication requires separate approval.**
-See [candidate notes](v1.5.4.md) and [qualification checklist](v1.5.4-preflight.md).
+**v1.6.0 targets December 1, 2026**, subject to qualification and a separate
+owner publication decision. See the [featured notes](v1.6.0.md),
+[preflight](v1.6.0-preflight.md) and
+[owner runbook](v1.6.0-owner-release-runbook.md).
 
 ## Latest published stable release
 
-**[FrameTrellis v1.5.3](https://github.com/sanskarIN/frametrellis/releases/tag/v1.5.3)**
-was published on **26 November 2026** with all five Windows x64 assets.
+**[FrameTrellis v1.5.4](https://github.com/sanskarIN/frametrellis/releases/tag/v1.5.4)**
+was published on **28 November 2026** with all five Windows x64 assets.
 Linux and macOS remain source builds. Do not modify the existing tag or assets.
 
 | Version | Notes |
 |---|---|
-| 1.5.4 | [v1.5.4.md](v1.5.4.md) — candidate |
+| 1.6.0 | [v1.6.0.md](v1.6.0.md) — featured candidate, target 1 December 2026 |
+| 1.5.4 | [v1.5.4.md](v1.5.4.md) — published stable 28 November 2026 |
 | 1.5.3 | [v1.5.3.md](v1.5.3.md) — published stable 26 November 2026 |
 | 1.5.2 | [v1.5.2.md](v1.5.2.md) — published stable 24 November 2026 |
 | 1.5.1 | [v1.5.1.md](v1.5.1.md) — published stable 20 November 2026 |

@@ -481,6 +481,55 @@ private slots:
         QCOMPARE(projectController->undoText(), undoBefore);
     }
 
+    void checkpointDialogCreatesNamedVersionWithoutChangingCurrentProject()
+    {
+        auto* controller = m_app->project();
+        const Project before = controller->project();
+        const QString undoLabel = controller->undoText();
+        const bool dirty = controller->isModified();
+        const QString path = controller->filePath();
+
+        QObject* dialog = m_window->findChild<QObject*>(QStringLiteral("checkpointDialog"));
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QTRY_VERIFY(dialog->property("validHistory").toBool());
+        QQuickItem* field = findItem(m_window->contentItem(), QStringLiteral("checkpointName"));
+        QVERIFY(field);
+        const QString label = QStringLiteral("GUI checkpoint — %1").arg(createId());
+        QVERIFY(field->setProperty("text", label));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "createVersion"));
+
+        const QVariantMap history = controller->checkpointHistory();
+        const QVariantList entries = history.value(QStringLiteral("entries")).toList();
+        Id checkpoint;
+        for (const QVariant& value : entries) {
+            const QVariantMap entry = value.toMap();
+            if (entry.value(QStringLiteral("label")).toString() == label) {
+                checkpoint = entry.value(QStringLiteral("id")).toString();
+                break;
+            }
+        }
+        QVERIFY(isValidId(checkpoint));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "compareSelected"));
+        QObject* comparison =
+            dialog->findChild<QObject*>(QStringLiteral("checkpointCompareDialog"));
+        QVERIFY(comparison);
+        QTRY_VERIFY(comparison->property("visible").toBool());
+        QTRY_VERIFY(comparison->property("validComparison").toBool());
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!comparison->property("visible").toBool());
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(controller->removeCheckpoint(before.id(), checkpoint));
+
+        QCOMPARE(controller->project(), before);
+        QCOMPARE(controller->undoText(), undoLabel);
+        QCOMPARE(controller->isModified(), dirty);
+        QCOMPARE(controller->filePath(), path);
+    }
+
     void escapeClearsSelectionWithoutDeletingOrUndo()
     {
         const Id clipId = track(0).clips.front().id;
@@ -4883,6 +4932,108 @@ private slots:
         QCOMPARE(m_app->project()->project(), before);
         QCOMPARE(m_app->project()->isModified(), dirty);
         QCOMPARE(m_app->project()->undoText(), undoLabel);
+    }
+
+    void timelineReviewDialogAndReportsDoNotModifyEditingState()
+    {
+        const Project before = m_app->project()->project();
+        const QString undoLabel = m_app->project()->undoText();
+        const bool dirty = m_app->project()->isModified();
+
+        const QVariantMap report = m_app->project()->timelineReview();
+        QCOMPARE(report.value(QStringLiteral("schemaVersion")).toInt(), 1);
+        const QVariantMap summary = report.value(QStringLiteral("summary")).toMap();
+        QCOMPARE(summary.value(QStringLiteral("clips")).toInt(), before.timeline().clipCount());
+        QCOMPARE(summary.value(QStringLiteral("durationFrames")).toLongLong(),
+                 before.timeline().duration());
+
+        QObject* dialog = m_window->findChild<QObject*>(QStringLiteral("timelineReviewDialog"));
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QTRY_VERIFY(dialog->property("validReport").toBool());
+        QObject* findings = dialog->findChild<QObject*>(QStringLiteral("timelineReviewFindings"));
+        QVERIFY(findings);
+        QObject* filter = dialog->findChild<QObject*>(QStringLiteral("timelineReviewFilter"));
+        QVERIFY(filter);
+        QVERIFY(filter->setProperty("currentIndex", 1));
+        QTRY_COMPARE(filter->property("currentIndex").toInt(), 1);
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+
+        const QString json = m_dir.filePath(QStringLiteral("timeline-review.json"));
+        const QString html = m_dir.filePath(QStringLiteral("timeline-review.html"));
+        QVERIFY(m_app->project()->exportTimelineReview(json));
+        QVERIFY(m_app->project()->exportTimelineReview(html));
+        QFile jsonFile(json);
+        QVERIFY(jsonFile.open(QIODevice::ReadOnly));
+        const QByteArray jsonBytes = jsonFile.readAll();
+        QVERIFY(jsonBytes.contains("\"schemaVersion\": 1"));
+        QVERIFY(!jsonBytes.contains(m_media.front().toUtf8()));
+        QFile htmlFile(html);
+        QVERIFY(htmlFile.open(QIODevice::ReadOnly));
+        const QByteArray htmlBytes = htmlFile.readAll();
+        QVERIFY(htmlBytes.startsWith("<!doctype html>"));
+        QVERIFY(!htmlBytes.contains(m_media.front().toUtf8()));
+        QCOMPARE(m_app->project()->project(), before);
+        QCOMPARE(m_app->project()->isModified(), dirty);
+        QCOMPARE(m_app->project()->undoText(), undoLabel);
+    }
+
+    void portableBundleDialogCanOpenAndCloseWithoutChangingProject()
+    {
+        const Project before = m_app->project()->project();
+        const bool dirty = m_app->project()->isModified();
+        const QString undoLabel = m_app->project()->undoText();
+        QObject* dialog = m_window->findChild<QObject*>(QStringLiteral("projectBundleDialog"));
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QTRY_VERIFY(m_window->property("dialogOpen").toBool());
+        QQuickItem* name = findItem(m_window->contentItem(), QStringLiteral("projectBundleName"));
+        QVERIFY(name);
+        QCOMPARE(name->property("text").toString(), QStringLiteral("FrameTrellis-bundle"));
+        QQuickItem* verify =
+            findItem(m_window->contentItem(), QStringLiteral("bundleVerifyBeforePublish"));
+        QVERIFY(verify);
+        QVERIFY(verify->property("checked").toBool());
+        QQuickItem* estimate =
+            findItem(m_window->contentItem(), QStringLiteral("bundleEstimateSize"));
+        QVERIFY(estimate);
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(m_app->project()->project(), before);
+        QCOMPARE(m_app->project()->isModified(), dirty);
+        QCOMPARE(m_app->project()->undoText(), undoLabel);
+    }
+
+    void integratedProjectDialogsRestoreEditingState()
+    {
+        const auto* controller = m_app->project();
+        const Project before = controller->project();
+        const QString undoLabel = controller->undoText();
+        const bool dirty = controller->isModified();
+        const QString path = controller->filePath();
+        const QStringList dialogs{QStringLiteral("timelineReviewDialog"),
+                                  QStringLiteral("checkpointDialog"),
+                                  QStringLiteral("projectBundleDialog")};
+        QTRY_VERIFY(m_window->property("editKeys").toBool());
+        for (const QString& name : dialogs) {
+            QObject* dialog = m_window->findChild<QObject*>(name);
+            QVERIFY2(dialog, qPrintable(name));
+            QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+            QTRY_VERIFY(dialog->property("visible").toBool());
+            QTRY_VERIFY(m_window->property("dialogOpen").toBool());
+            QTRY_VERIFY(!m_window->property("editKeys").toBool());
+            QTest::keyClick(m_window, Qt::Key_Escape);
+            QTRY_VERIFY(!dialog->property("visible").toBool());
+            QTRY_VERIFY(!m_window->property("dialogOpen").toBool());
+            QTRY_VERIFY(m_window->property("editKeys").toBool());
+            QCOMPARE(controller->project(), before);
+            QCOMPARE(controller->undoText(), undoLabel);
+            QCOMPARE(controller->isModified(), dirty);
+            QCOMPARE(controller->filePath(), path);
+        }
     }
 
     void saveAndReopenRoundTrip()

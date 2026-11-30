@@ -31,7 +31,7 @@ class PublishedWindowsV15Tests(unittest.TestCase):
         self.assertEqual(len(verify(self.assets, self.root, "1.5.0")), 5)
 
     def test_unsupported_version_cannot_silently_change(self):
-        for version in ("1.4.0", "1.5.5", "1.6.0", "1.5.3-rc.1", "v1.5.3", "../1.5.3"):
+        for version in ("1.4.0", "1.5.5", "1.6.1", "1.5.3-rc.1", "v1.5.3", "../1.5.3"):
             with self.subTest(version=version), self.assertRaisesRegex(
                 ValueError, "supports only"
             ):
@@ -152,6 +152,45 @@ class PublishedWindowsV15Tests(unittest.TestCase):
             changed[0][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
                 verify(changed, self.root, version)
+
+    def test_v160_requires_exact_five_file_publication(self):
+        version = "1.6.0"
+        names = expected_names(version)
+        self.assertEqual(names, {
+            "FrameTrellis-1.6.0-windows-x64-setup.exe",
+            "FrameTrellis-1.6.0-windows-x64.zip",
+            "FrameTrellis-1.6.0-windows-x64.spdx.json",
+            "FrameTrellis-1.6.0-windows-x64-third-party-sources.tar",
+            "SHA256SUMS.txt",
+        })
+        assets = []
+        for name in sorted(names):
+            contents = b"v1.6.0 test fixture/" + name.encode("utf-8")
+            (self.root / name).write_bytes(contents)
+            assets.append({
+                "name": name, "size": len(contents), "state": "uploaded",
+                "digest": "sha256:" + hashlib.sha256(contents).hexdigest(),
+            })
+        self.assertEqual(set(verify(assets, self.root, version)), names)
+        for changed in (
+            assets[:-1],
+            assets + [dict(assets[0])],
+            assets + [{"name": "FrameTrellis-1.6.0-linux-x86_64.AppImage"}],
+        ):
+            with self.subTest(assets=changed), self.assertRaises(ValueError):
+                verify(changed, self.root, version)
+        for field, value in (
+            ("digest", None),
+            ("digest", "sha256:" + "0" * 64),
+            ("state", "processing"),
+            ("size", 0),
+        ):
+            changed = [dict(item) for item in assets]
+            changed[0][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify(changed, self.root, version)
+        with self.assertRaises(ValueError):
+            verify(assets, self.root, "1.5.4")
 
     def test_v151_requires_its_own_exact_verified_asset_set(self):
         version = "1.5.1"

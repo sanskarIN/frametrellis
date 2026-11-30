@@ -125,6 +125,19 @@ def require_v154_source_build_assets(release: ReleaseVersion) -> None:
         )
 
 
+def require_v160_source_build_assets(release: ReleaseVersion) -> None:
+    """Allow exactly stable v1.6.0 five-file Windows + source-build distribution.
+
+    This opts into an asset *scope*, never publication. An exact frozen main SHA,
+    complete offline verification, native builds and owner approval still apply.
+    """
+    if release.prerelease or release.tag != "v1.6.0":
+        raise ValueError(
+            "The v1.6.0 five-file source-build scope is valid only for stable "
+            "v1.6.0; separate owner approval and verified release assets are required."
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
@@ -163,6 +176,10 @@ def main() -> None:
         "--v154-source-build-assets", action="store_true",
         help="Explicit five-file Windows + Linux/macOS source scope for stable v1.5.4.",
     )
+    policies.add_argument(
+        "--v160-source-build-assets", action="store_true",
+        help="Explicit five-file Windows + Linux/macOS source-build scope for stable v1.6.0.",
+    )
     args = parser.parse_args()
     try:
         release = resolve_release_version(args.tag, args.project_version)
@@ -178,6 +195,8 @@ def main() -> None:
             require_v153_source_build_assets(release)
         if args.v154_source_build_assets:
             require_v154_source_build_assets(release)
+        if args.v160_source_build_assets:
+            require_v160_source_build_assets(release)
     except ValueError as exc:
         parser.error(str(exc))
     print(f"tag={release.tag}")

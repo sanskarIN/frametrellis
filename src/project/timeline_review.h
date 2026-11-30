@@ -33,6 +33,7 @@ struct TrackSummary
     int clips = 0;
     int transitions = 0;
     int unavailableClips = 0;
+    int changedClips = 0;
     FrameCount occupiedFrames = 0;
     FrameCount pictureFrames = 0;
     FrameCount audioFrames = 0;
@@ -45,6 +46,7 @@ enum class FindingKind {
     MarkerBeyondEnd,
     SubtitleBeyondEnd,
     SubtitleWithoutSample,
+    ChangedMedia,
 };
 
 QString findingCode(FindingKind kind);
@@ -77,6 +79,8 @@ struct Report
     int usedMedia = 0;
     int unavailableMedia = 0;
     int unavailableClips = 0;
+    int changedMedia = 0;
+    int changedClips = 0;
     int markers = 0;
     int subtitles = 0;
     FrameCount pictureFrames = 0;
@@ -94,8 +98,9 @@ struct Report
 };
 
 /// Analyse current project state without modifying it, opening decoders or allocating per frame.
-/// File availability is checked once per used asset. Coverage uses available media, track
-/// visibility/mute and scalar clip mute/gain; it is not a black-frame or silence detector.
+/// Availability and recorded size/timestamp are checked once per used asset.
+/// Changed readable sources remain in nominal coverage but produce warnings.
+/// Coverage uses track visibility, mute, and scalar clip gain.
 [[nodiscard]] Result<Report> build(const Project& project);
 
 /// Stable schema with numeric frame counts and explicit exclusive ends. Source paths and

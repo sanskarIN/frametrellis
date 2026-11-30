@@ -21,6 +21,7 @@ struct ProjectBundleController::WorkState
     std::atomic_bool cancelled{false};
     std::mutex mutex;
     project_bundle::Progress progress;
+    project_bundle::VerificationProgress verification;
 };
 
 namespace {
@@ -34,6 +35,8 @@ QString phaseName(project_bundle::Phase phase)
         return QStringLiteral("copying");
     case project_bundle::Phase::Finalizing:
         return QStringLiteral("finalizing");
+    case project_bundle::Phase::Verifying:
+        return QStringLiteral("verifying");
     }
     return {};
 }
@@ -99,7 +102,7 @@ bool ProjectBundleController::start(Work work, const QString& operation)
 }
 
 bool ProjectBundleController::createBundle(const QString& parentPath, const QString& folderName,
-                                           bool usedOnly)
+                                           bool usedOnly, bool verifyAfterCopy)
 {
     if (m_busy) {
         return false;
@@ -117,10 +120,10 @@ bool ProjectBundleController::createBundle(const QString& parentPath, const QStr
     // The worker owns a value snapshot and never refers to live QObjects.
     const Project snapshot = m_project->project();
     return start(
-        [snapshot, destination,
-         usedOnly](const std::shared_ptr<WorkState>& state) -> Result<QVariantMap> {
+        [snapshot, destination, usedOnly,
+         verifyAfterCopy](const std::shared_ptr<WorkState>& state) -> Result<QVariantMap> {
             const auto bundle = project_bundle::create(
-                snapshot, destination, project_bundle::Options{usedOnly},
+                snapshot, destination, project_bundle::Options{usedOnly, verifyAfterCopy},
                 [state] { return state->cancelled.load(); },
                 [state](const project_bundle::Progress& progress) {
                     const std::lock_guard guard(state->mutex);
@@ -134,7 +137,9 @@ bool ProjectBundleController::createBundle(const QString& parentPath, const QStr
                                {QStringLiteral("files"), bundle->files},
                                {QStringLiteral("size"), displayBytes(bundle->bytes)},
                                {QStringLiteral("message"),
-                                QStringLiteral("Created independent portable project.")}};
+                                verifyAfterCopy
+                                    ? QStringLiteral("Created and verified independent portable project.")
+                                    : QStringLiteral("Created portable project (verification skipped).")}};
         },
         QStringLiteral("create"));
 }
@@ -176,8 +181,12 @@ bool ProjectBundleController::verifyBundle(const QString& path)
     }
     return start(
         [directory](const std::shared_ptr<WorkState>& state) -> Result<QVariantMap> {
-            const auto verified =
-                project_bundle::verify(directory, [state] { return state->cancelled.load(); });
+            const auto verified = project_bundle::verify(
+                directory, [state] { return state->cancelled.load(); },
+                [state](const project_bundle::VerificationProgress& progress) {
+                    const std::lock_guard guard(state->mutex);
+                    state->verification = progress;
+                });
             if (!verified) {
                 return verified.error();
             }
@@ -211,24 +220,68 @@ void ProjectBundleController::poll()
         return;
     }
     project_bundle::Progress progress;
+    project_bundle::VerificationProgress verification;
     {
         const std::lock_guard guard(m_work->mutex);
         progress = m_work->progress;
+        verification = m_work->verification;
     }
+    if (m_operation == QLatin1String("verify")) {
+        const double fraction =
+            verification.totalBytes > 0
+                ? static_cast<double>(verification.bytesProcessed) /
+                      static_cast<double>(verification.totalBytes)
+                : (verification.totalFiles > 0
+                       ? static_cast<double>(verification.filesCompleted) /
+                             static_cast<double>(verification.totalFiles)
+                       : 0.0);
+        const QVariantMap next{
+            {QStringLiteral("operation"), m_operation},
+            {QStringLiteral("phase"), verification.ready ? QStringLiteral("verifying")
+                                                          : QStringLiteral("planning")},
+            {QStringLiteral("ready"), verification.ready},
+            {QStringLiteral("fraction"), fraction},
+            {QStringLiteral("filesCompleted"), verification.filesCompleted},
+            {QStringLiteral("totalFiles"), verification.totalFiles},
+            {QStringLiteral("processed"), displayBytes(verification.bytesProcessed)},
+            {QStringLiteral("read"), displayBytes(verification.bytesRead)},
+            {QStringLiteral("total"), displayBytes(verification.totalBytes)},
+        };
+        if (next != m_progress) {
+            m_progress = next;
+            emit progressChanged();
+        }
+        return;
+    }
+    const bool verifying = progress.phase == project_bundle::Phase::Verifying;
     const double fraction =
-        progress.totalBytes > 0
-            ? static_cast<double>(progress.bytesCopied) / static_cast<double>(progress.totalBytes)
-            : (progress.totalFiles > 0 ? static_cast<double>(progress.filesCompleted) /
-                                             static_cast<double>(progress.totalFiles)
-                                       : 0.0);
+        verifying ? (progress.totalVerificationBytes > 0
+                         ? static_cast<double>(progress.bytesVerified) /
+                               static_cast<double>(progress.totalVerificationBytes)
+                         : (progress.totalVerificationFiles > 0
+                                ? static_cast<double>(progress.filesVerified) /
+                                      static_cast<double>(progress.totalVerificationFiles)
+                                : 0.0))
+                  : (progress.totalBytes > 0
+                         ? static_cast<double>(progress.bytesCopied) /
+                               static_cast<double>(progress.totalBytes)
+                         : (progress.totalFiles > 0
+                                ? static_cast<double>(progress.filesCompleted) /
+                                      static_cast<double>(progress.totalFiles)
+                                : 0.0));
     const QVariantMap next{
         {QStringLiteral("operation"), m_operation},
         {QStringLiteral("phase"), phaseName(progress.phase)},
         {QStringLiteral("fraction"), fraction},
-        {QStringLiteral("filesCompleted"), progress.filesCompleted},
-        {QStringLiteral("totalFiles"), progress.totalFiles},
+        {QStringLiteral("filesCompleted"),
+         verifying ? progress.filesVerified : progress.filesCompleted},
+        {QStringLiteral("totalFiles"),
+         verifying ? progress.totalVerificationFiles : progress.totalFiles},
         {QStringLiteral("copied"), displayBytes(progress.bytesCopied)},
         {QStringLiteral("total"), displayBytes(progress.totalBytes)},
+        {QStringLiteral("verified"), displayBytes(progress.bytesVerified)},
+        {QStringLiteral("verificationTotal"), displayBytes(progress.totalVerificationBytes)},
+        {QStringLiteral("verificationReady"), progress.totalVerificationFiles > 0},
     };
     if (next != m_progress) {
         m_progress = next;

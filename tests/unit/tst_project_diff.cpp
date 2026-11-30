@@ -79,6 +79,42 @@ private slots:
         QCOMPARE(json.value(QStringLiteral("categories")).toArray().size(), qsizetype{9});
     }
 
+    void detectsPortableMediaPreferenceAsOneProjectChange()
+    {
+        const Project previous = Project::createNew(QStringLiteral("Storage preference"), {});
+        Project current = previous;
+        current.setRelativeMediaPaths(true);
+        const auto changed = compare(previous, current);
+        QVERIFY(changed);
+        QCOMPARE(changed->totalChanges, 1);
+        QCOMPARE(counts(*changed, Category::Project).changed, 1);
+        const Detail* entry = detail(*changed, Category::Project, {});
+        QVERIFY(entry);
+        QCOMPARE(entry->fields, QStringList{QStringLiteral("Media path preference")});
+        QVERIFY(entry->before.contains(QStringLiteral("Prefer absolute media paths")));
+        QVERIFY(entry->after.contains(QStringLiteral("Prefer relative media paths")));
+        const auto reverse = compare(current, previous);
+        QVERIFY(reverse);
+        QCOMPARE(reverse->totalChanges, 1);
+        const Detail* reversed = detail(*reverse, Category::Project, {});
+        QVERIFY(reversed);
+        QCOMPARE(reversed->before, entry->after);
+        QCOMPARE(reversed->after, entry->before);
+        const auto same = compare(current, current);
+        QVERIFY(same);
+        QCOMPARE(same->totalChanges, 0);
+        current.setName(QStringLiteral("Renamed"));
+        const auto both = compare(previous, current);
+        QVERIFY(both);
+        QCOMPARE(both->totalChanges, 1);
+        const Detail* combined = detail(*both, Category::Project, {});
+        QVERIFY(combined);
+        QCOMPARE(combined->fields.size(), qsizetype{2});
+        QVERIFY(combined->fields.contains(QStringLiteral("Project name")));
+        QVERIFY(combined->fields.contains(QStringLiteral("Media path preference")));
+        QVERIFY(combined->after.contains(QStringLiteral("Renamed")));
+    }
+
     void detectsStableIdentityMovesAndPropertyChangesWithoutMutatingInputs()
     {
         QTemporaryDir dir;

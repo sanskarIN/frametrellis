@@ -4993,6 +4993,10 @@ private slots:
         QQuickItem* name = findItem(m_window->contentItem(), QStringLiteral("projectBundleName"));
         QVERIFY(name);
         QCOMPARE(name->property("text").toString(), QStringLiteral("FrameTrellis-bundle"));
+        QQuickItem* verify = findItem(m_window->contentItem(),
+                                      QStringLiteral("bundleVerifyBeforePublish"));
+        QVERIFY(verify);
+        QVERIFY(verify->property("checked").toBool());
         QQuickItem* estimate = findItem(m_window->contentItem(),
                                         QStringLiteral("bundleEstimateSize"));
         QVERIFY(estimate);
@@ -5001,6 +5005,35 @@ private slots:
         QCOMPARE(m_app->project()->project(), before);
         QCOMPARE(m_app->project()->isModified(), dirty);
         QCOMPARE(m_app->project()->undoText(), undoLabel);
+    }
+
+    void integratedProjectDialogsRestoreEditingState()
+    {
+        const auto* controller = m_app->project();
+        const Project before = controller->project();
+        const QString undoLabel = controller->undoText();
+        const bool dirty = controller->isModified();
+        const QString path = controller->filePath();
+        const QStringList dialogs{QStringLiteral("timelineReviewDialog"),
+                                  QStringLiteral("checkpointDialog"),
+                                  QStringLiteral("projectBundleDialog")};
+        QTRY_VERIFY(m_window->property("editKeys").toBool());
+        for (const QString& name : dialogs) {
+            QObject* dialog = m_window->findChild<QObject*>(name);
+            QVERIFY2(dialog, qPrintable(name));
+            QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+            QTRY_VERIFY(dialog->property("visible").toBool());
+            QTRY_VERIFY(m_window->property("dialogOpen").toBool());
+            QTRY_VERIFY(!m_window->property("editKeys").toBool());
+            QTest::keyClick(m_window, Qt::Key_Escape);
+            QTRY_VERIFY(!dialog->property("visible").toBool());
+            QTRY_VERIFY(!m_window->property("dialogOpen").toBool());
+            QTRY_VERIFY(m_window->property("editKeys").toBool());
+            QCOMPARE(controller->project(), before);
+            QCOMPARE(controller->undoText(), undoLabel);
+            QCOMPARE(controller->isModified(), dirty);
+            QCOMPARE(controller->filePath(), path);
+        }
     }
 
     void saveAndReopenRoundTrip()

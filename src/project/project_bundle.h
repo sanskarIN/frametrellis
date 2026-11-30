@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Sanskar and FrameTrellis contributors
 #pragma once
 
+#include "project/bundle_verification_progress.h"
 #include "project/project.h"
 
 #include <QStringList>
@@ -14,6 +15,8 @@ namespace ft::project_bundle {
 struct Options
 {
     bool usedOnly = false;
+    // Re-read staged project and media checksums before the destination is published.
+    bool verifyAfterCopy = true;
 };
 
 struct File
@@ -32,7 +35,7 @@ struct Plan
     qint64 bytes = 0;
 };
 
-enum class Phase { Planning, Copying, Finalizing };
+enum class Phase { Planning, Copying, Finalizing, Verifying };
 
 struct Progress
 {
@@ -41,6 +44,10 @@ struct Progress
     int totalFiles = 0;
     qint64 bytesCopied = 0;
     qint64 totalBytes = 0;
+    int filesVerified = 0;
+    int totalVerificationFiles = 0;
+    qint64 bytesVerified = 0;
+    qint64 totalVerificationBytes = 0;
 };
 
 using Cancel = std::function<bool()>;
@@ -77,6 +84,9 @@ struct Verification
     QStringList problems;
 };
 
-[[nodiscard]] Result<Verification> verify(const QString& directory, const Cancel& cancelled = {});
+using VerifyNotify = std::function<void(const VerificationProgress&)>;
+
+[[nodiscard]] Result<Verification> verify(const QString& directory, const Cancel& cancelled = {},
+                                          const VerifyNotify& notify = {});
 
 } // namespace ft::project_bundle

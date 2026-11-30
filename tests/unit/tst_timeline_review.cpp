@@ -231,6 +231,70 @@ private slots:
         QCOMPARE(refreshed->findingCount, 1);
     }
 
+    void changedReadableSourcesAreDistinctFromMissingSources_data()
+    {
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<bool>("changed");
+        QTest::newRow("unknown") << QStringLiteral("unknown") << false;
+        QTest::newRow("matching") << QStringLiteral("matching") << false;
+        QTest::newRow("size") << QStringLiteral("size") << true;
+        QTest::newRow("timestamp") << QStringLiteral("timestamp") << true;
+        QTest::newRow("legacy-seconds") << QStringLiteral("legacy") << false;
+    }
+
+    void changedReadableSourcesAreDistinctFromMissingSources()
+    {
+        QFETCH(QString, mode);
+        QFETCH(bool, changed);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Project project = makeProject();
+        auto source = asset(QStringLiteral("source"), dir.filePath(QStringLiteral("source.mp4")));
+        QVERIFY(putFile(source.filePath));
+        const QFileInfo info(source.filePath);
+        const QDateTime modified = info.lastModified();
+        if (mode != QLatin1String("unknown")) {
+            source.info.fileSize = info.size();
+            source.info.lastModified = modified;
+        }
+        if (mode == QLatin1String("size")) {
+            ++source.info.fileSize;
+        } else if (mode == QLatin1String("timestamp")) {
+            source.info.lastModified = modified.addSecs(-2);
+        } else if (mode == QLatin1String("legacy")) {
+            source.info.lastModified = modified.addMSecs(-modified.time().msec());
+        }
+        QVERIFY(project.addAsset(source));
+        const Id trackId = project.timeline().tracks()[0].id;
+        QVERIFY(project.timeline().insertClip(trackId,
+                 clip(QStringLiteral("a"), source.id, 0, 20), project.sourceLookup()));
+        QVERIFY(project.timeline().insertClip(trackId,
+                 clip(QStringLiteral("b"), source.id, 20, 20), project.sourceLookup()));
+        const Project before = project;
+        const auto report = build(project);
+        QVERIFY(report);
+        QCOMPARE(project, before);
+        QCOMPARE(report->unavailableMedia, 0);
+        QCOMPARE(report->changedMedia, changed ? 1 : 0);
+        QCOMPARE(report->changedClips, changed ? 2 : 0);
+        QCOMPARE(report->pictureFrames, FrameCount{40});
+        QCOMPARE(report->findingCount, changed ? 2 : 0);
+        const auto summary = toJson(*report).value(QStringLiteral("summary")).toObject();
+        QCOMPARE(summary.value(QStringLiteral("changedMedia")).toInt(), changed ? 1 : 0);
+        if (changed) {
+            for (const Finding& finding : report->findings) {
+                QCOMPARE(finding.kind, FindingKind::ChangedMedia);
+                QVERIFY(finding.canSeek);
+            }
+        }
+        QVERIFY(QFile::remove(source.filePath));
+        const auto missing = build(project);
+        QVERIFY(missing);
+        QCOMPARE(missing->changedMedia, 0);
+        QCOMPARE(missing->unavailableMedia, 1);
+        QCOMPARE(missing->unavailableClips, 2);
+    }
+
     void subtitleSamplingAndMarkerEndBoundaries()
     {
         QTemporaryDir dir;

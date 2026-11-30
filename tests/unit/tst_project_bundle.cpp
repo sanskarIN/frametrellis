@@ -574,6 +574,145 @@ private slots:
         QCOMPARE(read(source), QByteArray("media"));
     }
 
+    void verifiedCreationChecksStagedFilesBeforePublishing()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString source = dir.filePath(QStringLiteral("source.png"));
+        QVERIFY(write(source, QByteArray(1024 * 1024, 'v')));
+        Project project = Project::createNew(QStringLiteral("Verified"), {});
+        QVERIFY(project.addAsset(image(QStringLiteral("a"), source)));
+        bool sawPhase = false;
+        const auto bundle = create(project, dir.filePath(QStringLiteral("verified")), {}, {},
+                                   [&](const Progress& progress) {
+            if (progress.phase == Phase::Verifying) {
+                sawPhase = true;
+            }
+        });
+        QVERIFY(bundle);
+        QVERIFY(sawPhase);
+        QVERIFY(noStaging(dir.path()));
+        const auto check = verify(bundle->directory);
+        QVERIFY(check);
+        QVERIFY(check->projectMatches);
+        QVERIFY(check->problems.isEmpty());
+    }
+
+    void verificationFailsClosedOnStagedMediaCorruption()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString source = dir.filePath(QStringLiteral("source.png"));
+        QVERIFY(write(source, "original"));
+        Project project = Project::createNew(QStringLiteral("Corruption"), {});
+        QVERIFY(project.addAsset(image(QStringLiteral("a"), source)));
+        bool mutated = false;
+        const QString dest = dir.filePath(QStringLiteral("blocked"));
+        const auto bundle = create(project, dest, {}, {}, [&](const Progress& progress) {
+            if (mutated || progress.phase != Phase::Verifying || progress.filesVerified != 1) {
+                return;
+            }
+            const QStringList stages = QDir(dir.path()).entryList(
+                {QStringLiteral(".ft-bundle-*")},
+                QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+            if (stages.size() != 1) {
+                return;
+            }
+            const QString file = QDir(dir.filePath(stages.front())).filePath(
+                QStringLiteral("media/asset-00001.png"));
+            mutated = write(file, "corrupt!");
+        });
+        QVERIFY(mutated);
+        QVERIFY(!bundle);
+        QCOMPARE(bundle.error().code, ErrorCode::Conflict);
+        QVERIFY(!QFileInfo::exists(dest));
+        QVERIFY(noStaging(dir.path()));
+        QCOMPARE(read(source), QByteArray("original"));
+    }
+
+    void cancellationDuringStagedVerificationLeavesNoPublishedBundle()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString source = dir.filePath(QStringLiteral("source.png"));
+        QVERIFY(write(source, "image data"));
+        Project project = Project::createNew(QStringLiteral("Cancelled"), {});
+        QVERIFY(project.addAsset(image(QStringLiteral("a"), source)));
+        bool cancelled = false;
+        bool entered = false;
+        const QString destination = dir.filePath(QStringLiteral("cancelled"));
+        const auto bundle = create(project, destination, {}, [&] { return cancelled; },
+                                   [&](const Progress& progress) {
+            if (progress.phase == Phase::Verifying) {
+                entered = true;
+                cancelled = true;
+            }
+        });
+        QVERIFY(entered);
+        QVERIFY(!bundle);
+        QCOMPARE(bundle.error().code, ErrorCode::Cancelled);
+        QVERIFY(!QFileInfo::exists(destination));
+        QVERIFY(noStaging(dir.path()));
+    }
+
+    void explicitVerificationOptOutStillCreatesVerifiableCopy()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString source = dir.filePath(QStringLiteral("source.png"));
+        QVERIFY(write(source, "opt-out"));
+        Project project = Project::createNew(QStringLiteral("Opt out"), {});
+        QVERIFY(project.addAsset(image(QStringLiteral("a"), source)));
+        bool sawPhase = false;
+        const auto bundle = create(project, dir.filePath(QStringLiteral("fast")),
+                                   Options{false, false}, {}, [&](const Progress& progress) {
+            sawPhase |= progress.phase == Phase::Verifying;
+        });
+        QVERIFY(bundle);
+        QVERIFY(!sawPhase);
+        const auto verified = verify(bundle->directory);
+        QVERIFY(verified);
+        QVERIFY(verified->projectMatches);
+        QVERIFY(verified->problems.isEmpty());
+    }
+
+    void verifiedEmptyBundleAccountsForProjectFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const Project empty = Project::createNew(QStringLiteral("Empty"), {});
+        Progress last;
+        const auto bundle = create(empty, dir.filePath(QStringLiteral("empty")), {}, {},
+                                   [&](const Progress& progress) {
+            if (progress.phase == Phase::Verifying) {
+                last = progress;
+            }
+        });
+        QVERIFY(bundle);
+        QCOMPARE(last.totalVerificationFiles, 1);
+        QCOMPARE(last.filesVerified, 1);
+        QVERIFY(last.totalVerificationBytes > 0);
+        QCOMPARE(last.bytesVerified, last.totalVerificationBytes);
+    }
+
+    void manualVerificationProgressIsComplete()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const Project empty = Project::createNew(QStringLiteral("Manual verify"), {});
+        const auto bundle = create(empty, dir.filePath(QStringLiteral("bundle")));
+        QVERIFY(bundle);
+        VerificationProgress last;
+        const auto result = verify(bundle->directory, {},
+                                   [&](const VerificationProgress& current) { last = current; });
+        QVERIFY(result);
+        QVERIFY(last.ready);
+        QCOMPARE(last.totalFiles, 1);
+        QCOMPARE(last.filesCompleted, 1);
+        QCOMPARE(last.bytesProcessed, last.totalBytes);
+        QCOMPARE(last.bytesRead, last.totalBytes);
+    }
+
     void emptyProjectCreatesValidBundle()
     {
         QTemporaryDir dir;

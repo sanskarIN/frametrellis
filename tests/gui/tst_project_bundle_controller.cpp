@@ -67,6 +67,14 @@ private slots:
         QVERIFY(bundles.result().value(QStringLiteral("success")).toBool());
         QVERIFY(bundles.result().value(QStringLiteral("matches")).toBool());
         QVERIFY(bundles.result().value(QStringLiteral("projectMatches")).toBool());
+        const QVariantMap progress = bundles.progress();
+        QCOMPARE(progress.value(QStringLiteral("operation")).toString(), QStringLiteral("verify"));
+        QVERIFY(progress.value(QStringLiteral("ready")).toBool());
+        QCOMPARE(progress.value(QStringLiteral("filesCompleted")).toInt(), 1);
+        QCOMPARE(progress.value(QStringLiteral("totalFiles")).toInt(), 1);
+        QCOMPARE(progress.value(QStringLiteral("fraction")).toDouble(), 1.0);
+        QCOMPARE(progress.value(QStringLiteral("processed")), progress.value(QStringLiteral("total")));
+        QCOMPARE(progress.value(QStringLiteral("read")), progress.value(QStringLiteral("total")));
     }
 
     void estimatesAnEmptyProjectWithoutCreatingFiles()

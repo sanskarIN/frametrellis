@@ -18,6 +18,7 @@ FtDialog {
         { label: qsTr("Picture coverage"), code: "picture-gap" },
         { label: qsTr("Audio coverage"), code: "audio-gap" },
         { label: qsTr("Unavailable media"), code: "unavailable-media" },
+        { label: qsTr("Changed media"), code: "changed-media" },
         { label: qsTr("Markers beyond end"), code: "marker-beyond-end" },
         { label: qsTr("Subtitles beyond end"), code: "subtitle-beyond-end" },
         { label: qsTr("Subtitles without samples"), code: "subtitle-without-sample" }
@@ -125,7 +126,7 @@ FtDialog {
         }
         Text {
             Layout.fillWidth: true
-            text: dialog.report.error || qsTr("Checks available clip placements, not decoded pixels or sound. Gaps may be intentional; effects and automation can alter the final output.")
+            text: dialog.report.error || qsTr("Checks available clip placements and source size/timestamp, not decoded pixels or sound. Changed readable sources remain in nominal coverage. Gaps may be intentional.")
             color: dialog.report.error ? Theme.danger : Theme.textMuted
             font.pixelSize: Theme.fontSizeSmall
             wrapMode: Text.WordWrap
@@ -147,9 +148,11 @@ FtDialog {
                 value: qsTr("%1 / %2").arg(dialog.summary.tracks || 0).arg(dialog.summary.clips || 0)
             }
             MetricTile {
-                caption: qsTr("Unavailable used assets")
-                value: String(dialog.summary.unavailableMedia || 0)
-                valueColor: (dialog.summary.unavailableMedia || 0) ? Theme.danger : Theme.text
+                caption: qsTr("Unavailable / changed assets")
+                value: qsTr("%1 / %2").arg(dialog.summary.unavailableMedia || 0)
+                    .arg(dialog.summary.changedMedia || 0)
+                valueColor: (dialog.summary.unavailableMedia || 0) ? Theme.danger
+                    : (dialog.summary.changedMedia || 0) ? Theme.warning : Theme.text
             }
             MetricTile {
                 caption: qsTr("Uncovered picture frames")
@@ -243,7 +246,8 @@ FtDialog {
                                     Text {
                                         Layout.fillWidth: true
                                         text: findingDelegate.modelData.title || ""
-                                        color: findingDelegate.modelData.code === "unavailable-media" ? Theme.danger : Theme.text
+                                        color: findingDelegate.modelData.code === "unavailable-media" ? Theme.danger
+                                            : findingDelegate.modelData.code === "changed-media" ? Theme.warning : Theme.text
                                         font.weight: Font.DemiBold
                                         font.pixelSize: Theme.fontSize
                                         textFormat: Text.PlainText
@@ -333,11 +337,13 @@ FtDialog {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: qsTr("%1 clips · %2 transitions · %3 unavailable clips")
+                                text: qsTr("%1 clips · %2 transitions · %3 unavailable · %4 changed")
                                     .arg(trackDelegate.modelData.clips || 0)
                                     .arg(trackDelegate.modelData.transitions || 0)
                                     .arg(trackDelegate.modelData.unavailableClips || 0)
-                                color: trackDelegate.modelData.unavailableClips ? Theme.danger : Theme.textMuted
+                                    .arg(trackDelegate.modelData.changedClips || 0)
+                                color: trackDelegate.modelData.unavailableClips ? Theme.danger
+                                    : trackDelegate.modelData.changedClips ? Theme.warning : Theme.textMuted
                                 font.pixelSize: Theme.fontSizeSmall
                                 textFormat: Text.PlainText
                                 elide: Text.ElideRight

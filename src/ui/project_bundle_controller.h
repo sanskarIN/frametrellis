@@ -36,7 +36,7 @@ public:
     [[nodiscard]] QVariantMap result() const { return m_result; }
 
     Q_INVOKABLE bool createBundle(const QString& parentPath, const QString& folderName,
-                                  bool usedOnly);
+                                  bool usedOnly, bool verifyAfterCopy = true);
     // Inspect the included source set without copying or mutating the project.
     Q_INVOKABLE bool estimateBundle(bool usedOnly);
     Q_INVOKABLE bool verifyBundle(const QString& path);

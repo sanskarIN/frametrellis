@@ -171,7 +171,8 @@ Result<QByteArray> copyFile(const File& file, const QString& target, const Cance
     return digest.result().toHex();
 }
 
-Result<QByteArray> hashFile(const QString& path, qint64 expected, const Cancel& cancelled)
+Result<QByteArray> hashFile(const QString& path, qint64 expected, const Cancel& cancelled,
+                            const std::function<void(qint64)>& advanced)
 {
     const QFileInfo before(path);
     if (!regularFile(before) || before.size() != expected) {
@@ -194,6 +195,11 @@ Result<QByteArray> hashFile(const QString& path, qint64 expected, const Cancel& 
         }
         digest.addData(bytes);
         remaining -= bytes.size();
+        advanced(bytes.size());
+    }
+    // A zero-byte file or final hash chunk must remain cancellable.
+    if (stopped(cancelled)) {
+        return cancellation();
     }
     const QFileInfo after(path);
     if (!input.read(1).isEmpty() || input.error() != QFileDevice::NoError || !regularFile(after) ||
@@ -434,6 +440,27 @@ Result<Bundle> create(const Project& project, const QString& destination, Option
         !saved) {
         return saved.error();
     }
+    if (options.verifyAfterCopy) {
+        // A failed or cancelled verification leaves staging for QTemporaryDir cleanup.
+        progress.phase = Phase::Verifying;
+        report();
+        const auto integrity = verify(
+            stage.absolutePath(), cancelled,
+            [&](const VerificationProgress& current) {
+                progress.filesVerified = current.filesCompleted;
+                progress.totalVerificationFiles = current.totalFiles;
+                progress.bytesVerified = current.bytesProcessed;
+                progress.totalVerificationBytes = current.totalBytes;
+                report();
+            });
+        if (!integrity) {
+            return integrity.error();
+        }
+        if (!integrity->projectMatches || !integrity->problems.isEmpty()) {
+            return makeError(ErrorCode::Conflict,
+                             QStringLiteral("Copied bundle failed the pre-publication integrity check."));
+        }
+    }
     if (stopped(cancelled)) {
         return cancellation();
     }
@@ -453,8 +480,19 @@ Result<Bundle> create(const Project& project, const QString& destination, Option
                   progress.totalFiles, progress.totalBytes};
 }
 
-Result<Verification> verify(const QString& directory, const Cancel& cancelled)
+Result<Verification> verify(const QString& directory, const Cancel& cancelled,
+                            const VerifyNotify& notify)
 {
+    VerificationProgressTracker tracker;
+    const auto report = [&] {
+        if (notify) {
+            notify(tracker.state());
+        }
+    };
+    report();
+    if (stopped(cancelled)) {
+        return cancellation();
+    }
     const QFileInfo root(directory);
     const QDir dir(directory);
     const QFileInfo mediaDir(dir.filePath(QStringLiteral("media")));
@@ -515,11 +553,31 @@ Result<Verification> verify(const QString& directory, const Cancel& cancelled)
         return makeError(ErrorCode::InvalidDocument,
                          QStringLiteral("Invalid bundle project entry."));
     }
+    if (totalBytes > std::numeric_limits<qint64>::max() - *projectSize) {
+        return makeError(ErrorCode::OutOfRange, QStringLiteral("Bundle size is out of range."));
+    }
+    if (!tracker.start(static_cast<int>(files.size()) + 1, totalBytes + *projectSize)) {
+        return makeError(ErrorCode::Internal, QStringLiteral("Invalid verification totals."));
+    }
+    report();
     Verification result;
     const auto check = [&](const QJsonObject& entry) -> Result<bool> {
+        if (stopped(cancelled)) {
+            return cancellation();
+        }
         const QString path = entry.value(QStringLiteral("path")).toString();
         const qint64 size = *byteCount(entry.value(QStringLiteral("bytes")));
-        const auto sha = hashFile(dir.filePath(path), size, cancelled);
+        if (!tracker.beginFile(size)) {
+            return makeError(ErrorCode::Internal, QStringLiteral("Invalid verification file size."));
+        }
+        bool progressValid = true;
+        const auto sha = hashFile(dir.filePath(path), size, cancelled, [&](qint64 amount) {
+            progressValid = tracker.advance(amount) && progressValid;
+            report();
+        });
+        if (!progressValid) {
+            return makeError(ErrorCode::Internal, QStringLiteral("Invalid verification progress."));
+        }
         if (!sha && sha.error().code == ErrorCode::Cancelled) {
             return sha.error();
         }
@@ -527,6 +585,13 @@ Result<Verification> verify(const QString& directory, const Cancel& cancelled)
             sha && QString::fromLatin1(*sha) == entry.value(QStringLiteral("sha256")).toString();
         if (!matches) {
             result.problems.append(path);
+        }
+        if (!tracker.finishFile()) {
+            return makeError(ErrorCode::Internal, QStringLiteral("Invalid verification progress."));
+        }
+        report();
+        if (stopped(cancelled)) {
+            return cancellation();
         }
         return matches;
     };
@@ -591,6 +656,12 @@ Result<Verification> verify(const QString& directory, const Cancel& cancelled)
             return matches.error();
         }
         ++result.files;
+    }
+    if (stopped(cancelled)) {
+        return cancellation();
+    }
+    if (!tracker.complete()) {
+        return makeError(ErrorCode::Internal, QStringLiteral("Incomplete verification progress."));
     }
     result.bytes = totalBytes;
     return result;

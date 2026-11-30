@@ -92,9 +92,15 @@ FtDialog {
                     text: qsTr("Include only media used on the timeline")
                     checked: false
                 }
+                CheckBox {
+                    id: verifyBeforePublish
+                    objectName: "bundleVerifyBeforePublish"
+                    text: qsTr("Verify copied bytes before publishing (recommended)")
+                    checked: true
+                }
                 Text {
                     Layout.fillWidth: true
-                    text: qsTr("All imported media is copied by default. Used-only mode removes unused references from the new project only. Missing or changed included media stops the operation. Ensure enough disk space.")
+                    text: qsTr("All imported media is copied by default. Used-only mode removes unused references from the new project only. Missing or changed included media stops the operation. Verification rereads copied files and may take longer; disabling it does not bypass normal copy checks. Ensure enough disk space.")
                     color: Theme.textMuted
                     font.pixelSize: Theme.fontSizeSmall
                     wrapMode: Text.WordWrap
@@ -111,7 +117,8 @@ FtDialog {
                     primary: true
                     enabled: folderName.acceptableInput && dialog.parentFolder.length > 0
                     onClicked: dialog.bundles.createBundle(dialog.parentFolder,
-                                                          folderName.text, usedOnly.checked)
+                                                          folderName.text, usedOnly.checked,
+                                                          verifyBeforePublish.checked)
                 }
             }
             ColumnLayout {
@@ -159,8 +166,11 @@ FtDialog {
                 Text {
                     Layout.fillWidth: true
                     text: dialog.bundles.cancelling ? qsTr("Cancelling…")
-                        : dialog.state.operation === "verify" ? qsTr("Verifying checksums…")
+                        : dialog.state.operation === "verify"
+                            ? (dialog.state.ready ? qsTr("Verifying checksums…")
+                                                  : qsTr("Checking manifest…"))
                         : dialog.state.phase === "copying" ? qsTr("Copying media…")
+                        : dialog.state.phase === "verifying" ? qsTr("Verifying copied media…")
                         : dialog.state.phase === "finalizing" ? qsTr("Finalizing bundle…")
                         : qsTr("Checking source media…")
                     color: Theme.text
@@ -172,16 +182,34 @@ FtDialog {
                     to: 1
                     value: dialog.state.fraction || 0
                     indeterminate: dialog.state.operation === "verify"
-                        || dialog.state.phase !== "copying"
+                        ? !dialog.state.ready
+                        : dialog.state.phase === "verifying"
+                          ? !dialog.state.verificationReady
+                          : dialog.state.phase !== "copying"
                 }
                 Text {
                     Layout.fillWidth: true
                     visible: dialog.state.operation === "create"
-                    text: qsTr("%1 / %2 files · %3 / %4")
-                        .arg(dialog.state.filesCompleted || 0)
-                        .arg(dialog.state.totalFiles || 0)
-                        .arg(dialog.state.copied || "")
-                        .arg(dialog.state.total || "")
+                        || (dialog.state.operation === "verify" && !!dialog.state.ready)
+                    text: dialog.state.operation === "verify"
+                        ? qsTr("%1 / %2 recorded files · %3 / %4 processed · %5 read")
+                            .arg(dialog.state.filesCompleted || 0)
+                            .arg(dialog.state.totalFiles || 0)
+                            .arg(dialog.state.processed || "")
+                            .arg(dialog.state.total || "")
+                            .arg(dialog.state.read || "")
+                        : dialog.state.phase === "verifying"
+                          ? qsTr("%1 / %2 items verified · %3 / %4 bytes accounted")
+                              .arg(dialog.state.filesCompleted || 0)
+                              .arg(dialog.state.totalFiles || 0)
+                              .arg(dialog.state.verified || "")
+                              .arg(dialog.state.verificationTotal || "")
+                          : qsTr("%1 / %2 files · %3 / %4")
+                              .arg(dialog.state.filesCompleted || 0)
+                              .arg(dialog.state.totalFiles || 0)
+                              .arg(dialog.state.copied || "")
+                              .arg(dialog.state.total || "")
+                    wrapMode: Text.WordWrap
                     color: Theme.textMuted
                     font.pixelSize: Theme.fontSizeSmall
                 }

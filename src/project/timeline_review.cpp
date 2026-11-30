@@ -4,6 +4,7 @@
 
 #include "core/timecode.h"
 
+#include <QDateTime>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
@@ -23,7 +24,25 @@ struct Source
 {
     const MediaAsset* asset = nullptr;
     bool available = false;
+    bool changed = false;
 };
+
+// Match media-audit and portable-bundle fingerprint comparisons. Older project
+// documents have whole-second timestamp precision and must stay compatible.
+bool sourceChanged(const MediaAsset& asset, const QFileInfo& file)
+{
+    if (asset.info.fileSize > 0 && file.size() != asset.info.fileSize) {
+        return true;
+    }
+    const QDateTime imported = asset.info.lastModified;
+    if (!imported.isValid()) {
+        return false;
+    }
+    const QDateTime actual = file.lastModified();
+    return imported.time().msec() == 0
+               ? actual.toSecsSinceEpoch() != imported.toSecsSinceEpoch()
+               : actual.toMSecsSinceEpoch() != imported.toMSecsSinceEpoch();
+}
 
 bool rangeLess(const Range& a, const Range& b)
 {
@@ -126,6 +145,7 @@ QJsonObject trackJson(const TrackSummary& track)
         {QStringLiteral("clips"), track.clips},
         {QStringLiteral("transitions"), track.transitions},
         {QStringLiteral("unavailableClips"), track.unavailableClips},
+        {QStringLiteral("changedClips"), track.changedClips},
         {QStringLiteral("occupiedFrames"), frames(track.occupiedFrames)},
         {QStringLiteral("pictureFrames"), frames(track.pictureFrames)},
         {QStringLiteral("audioFrames"), frames(track.audioFrames)},
@@ -144,6 +164,8 @@ QJsonObject summaryJson(const Report& report)
         {QStringLiteral("usedMedia"), report.usedMedia},
         {QStringLiteral("unavailableMedia"), report.unavailableMedia},
         {QStringLiteral("unavailableClips"), report.unavailableClips},
+        {QStringLiteral("changedMedia"), report.changedMedia},
+        {QStringLiteral("changedClips"), report.changedClips},
         {QStringLiteral("markers"), report.markers},
         {QStringLiteral("subtitles"), report.subtitles},
         {QStringLiteral("pictureFrames"), frames(report.pictureFrames)},
@@ -191,6 +213,8 @@ QString findingCode(FindingKind kind)
         return QStringLiteral("audio-gap");
     case FindingKind::UnavailableMedia:
         return QStringLiteral("unavailable-media");
+    case FindingKind::ChangedMedia:
+        return QStringLiteral("changed-media");
     case FindingKind::MarkerBeyondEnd:
         return QStringLiteral("marker-beyond-end");
     case FindingKind::SubtitleBeyondEnd:
@@ -210,6 +234,8 @@ QString findingTitle(FindingKind kind)
         return QStringLiteral("No available unmuted audio placement");
     case FindingKind::UnavailableMedia:
         return QStringLiteral("Source file unavailable");
+    case FindingKind::ChangedMedia:
+        return QStringLiteral("Source fingerprint changed");
     case FindingKind::MarkerBeyondEnd:
         return QStringLiteral("Marker beyond sequence end");
     case FindingKind::SubtitleBeyondEnd:
@@ -240,7 +266,7 @@ Result<Report> build(const Project& project)
     QHash<Id, Source> sources;
     sources.reserve(report.media);
     for (const MediaAsset& asset : project.media()) {
-        sources.insert(asset.id, Source{&asset, false});
+        sources.insert(asset.id, Source{&asset, false, false});
     }
 
     QSet<Id> used;
@@ -274,6 +300,11 @@ Result<Report> build(const Project& project)
                 source->available = file.isFile() && file.isReadable();
                 if (!source->available) {
                     ++report.unavailableMedia;
+                } else {
+                    source->changed = sourceChanged(asset, file);
+                    if (source->changed) {
+                        ++report.changedMedia;
+                    }
                 }
             }
             if (!source->available) {
@@ -284,6 +315,13 @@ Result<Report> build(const Project& project)
                 continue;
             }
 
+            if (source->changed) {
+                ++row.changedClips;
+                ++report.changedClips;
+                addFinding(report, Finding{FindingKind::ChangedMedia, range, asset.name,
+                                           clip.id, track.id, true});
+            }
+            // This is structural coverage: changed readable files still count.
             if (track.kind == TrackKind::Video && !track.hidden && asset.info.hasVideo) {
                 row.pictureFrames += range.length();
                 picture.push_back(range);
@@ -412,7 +450,8 @@ QByteArray toHtml(const Report& report)
     html += QStringLiteral(
         "<p>This report describes available media placements, not decoded video or audio. "
         "Uncovered ranges may be intentional. Effects, fades, transitions and opacity can "
-        "change the final output. Source paths and subtitle text are omitted.</p>"
+        "change the final output. Changed readable sources remain in nominal coverage; "
+        "their recorded probe metadata may be stale. Source paths and subtitle text are omitted.</p>"
         "<h2>Sequence summary</h2><table><thead>");
     appendRow(html, {QStringLiteral("Measure"), QStringLiteral("Value")}, true);
     html += QStringLiteral("</thead><tbody>");
@@ -428,6 +467,8 @@ QByteArray toHtml(const Report& report)
     metric(QStringLiteral("Used assets"), report.usedMedia);
     metric(QStringLiteral("Unavailable used assets"), report.unavailableMedia);
     metric(QStringLiteral("Clips with unavailable sources"), report.unavailableClips);
+    metric(QStringLiteral("Changed used assets"), report.changedMedia);
+    metric(QStringLiteral("Clips with changed sources"), report.changedClips);
     metric(QStringLiteral("Picture placement frames"), report.pictureFrames);
     metric(QStringLiteral("Uncovered picture frames"), report.pictureGapFrames);
     metric(QStringLiteral("Uncovered picture ranges"), report.pictureGaps);
@@ -446,6 +487,7 @@ QByteArray toHtml(const Report& report)
               {QStringLiteral("Track"), QStringLiteral("Type"), QStringLiteral("Hidden"),
                QStringLiteral("Muted"), QStringLiteral("Locked"), QStringLiteral("Clips"),
                QStringLiteral("Transitions"), QStringLiteral("Unavailable"),
+               QStringLiteral("Changed"),
                QStringLiteral("Occupied frames"), QStringLiteral("Picture frames"),
                QStringLiteral("Audio frames")},
               true);
@@ -454,6 +496,7 @@ QByteArray toHtml(const Report& report)
         appendRow(html, {track.name, trackKindToString(track.kind), yesNo(track.hidden),
                          yesNo(track.muted), yesNo(track.locked), frameText(track.clips),
                          frameText(track.transitions), frameText(track.unavailableClips),
+                         frameText(track.changedClips),
                          frameText(track.occupiedFrames), frameText(track.pictureFrames),
                          frameText(track.audioFrames)});
     }

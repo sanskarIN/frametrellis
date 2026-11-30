@@ -402,8 +402,18 @@ Result<Report> compare(const Project& previous, const Project& current)
 
     QStringList projectFields;
     field(projectFields, previous.name() != current.name(), QStringLiteral("Project name"));
+    const bool storageChanged = previous.relativeMediaPaths() != current.relativeMediaPaths();
+    field(projectFields, storageChanged, QStringLiteral("Media path preference"));
+    const auto projectDisplay = [storageChanged](const Project& value) {
+        if (!storageChanged) {
+            return value.name();
+        }
+        return QStringLiteral("%1 — %2").arg(
+            value.name(), value.relativeMediaPaths() ? QStringLiteral("Prefer relative media paths")
+                                                    : QStringLiteral("Prefer absolute media paths"));
+    };
     addSingleton(report, Category::Project, QStringLiteral("Project"), std::move(projectFields),
-                 previous.name(), current.name());
+                 projectDisplay(previous), projectDisplay(current));
     addSingleton(report, Category::Settings, QStringLiteral("Sequence"),
                  settingsFields(previous.settings(), current.settings()),
                  previous.settings().summary(), current.settings().summary());

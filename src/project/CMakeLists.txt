@@ -7,6 +7,7 @@ add_library(ft_project STATIC
     project.cpp project.h
     project_checkpoints.cpp project_checkpoints.h
     project_diff.cpp project_diff.h
+    bundle_verification_progress.h
     project_bundle.cpp project_bundle.h
     project_serializer.cpp project_serializer.h
     project_settings.cpp project_settings.h

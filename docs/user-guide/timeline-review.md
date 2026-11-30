@@ -9,14 +9,14 @@ files, selection, project dirty state or undo history. Opening the dialog pauses
 1. Open a project and make the required edits.
 2. Open Timeline Review from the File menu.
 3. Read the sequence duration, track and clip counts, unavailable assets, uncovered
-   picture/audio frame totals and finding count.
+   picture/audio frame totals, changed source count and finding count.
 4. Choose a category from the **Show** filter. The findings are ordered by start frame,
    then end frame and category. Use **Go to** to inspect the start of a finding that
    lies inside the sequence.
 5. Open **Track summary** to see occupied frames, available picture/audio placement
-   frames, transitions, unavailable clips and track visibility, mute and lock state.
+   frames, transitions, unavailable and changed clips, and track visibility, mute and lock state.
 6. After relinking files or changing the project, open the review again. **Refresh**
-   checks file availability again without decoding the sources.
+   checks file availability and stored size/timestamp again without decoding sources.
 
 ## Interpret the findings
 
@@ -25,6 +25,7 @@ files, selection, project dirty state or undo history. Opening the dialog pauses
 | No available picture placement | No available video/still clip on a visible picture track covers the range. | Inspect intentional black sections, missing sources or timeline gaps. |
 | No available unmuted audio placement | No available audio-bearing clip on an unmuted track with unmuted nonzero scalar gain covers the range. | Check intended silence, music and voice placements. |
 | Source file unavailable | A used source is not a readable regular file at its recorded location. | Relink or restore the media. |
+| Source fingerprint changed | A readable used source differs from its imported byte count or timestamp. | Relink/reprobe and review affected placements. |
 | Marker beyond sequence end | A marker is strictly later than the exclusive sequence end. | Move or retain the marker intentionally. An end-boundary marker is valid. |
 | Subtitle extends beyond sequence | A cue has a sampled boundary outside the sequence. | Check caption timing and intended sidecar delivery. |
 | Subtitle has no sampled sequence frame | The cue has no corresponding visible frame at the project rate. | Extend or retime the cue if it is intended for burn-in. |
@@ -32,14 +33,18 @@ files, selection, project dirty state or undo history. Opening the dialog pauses
 An uncovered interval is **not necessarily an error**. The review checks structural
 coverage, not rendered black frames or measured silence. It does not decode media,
 verify codecs or validate the eventual exported MP4. Existing files can still be
-corrupt, changed, or unplayable. Coverage does not simulate opacity, automation,
+corrupt or unplayable even when their size and timestamp match. Changed readable
+sources are flagged but remain in nominal coverage. Coverage does not simulate opacity, automation,
 transforms, fades, filters, transitions, sound levels or the final compositor.
 
 Global coverage counts the union of eligible half-open intervals across tracks.
 Overlapping layers do not increase the sequence-wide total. Hidden video tracks can
 still contribute audio. Track locking affects editing, not playback. Unused missing
 media is not counted as an unavailable used source. The review checks source
-availability once per referenced asset and counts unavailable placements separately.
+availability and known fingerprints once per referenced asset. Unavailable and
+changed assets remain distinct, and affected placements are counted separately.
+Unknown fingerprints are not treated as changes. Legacy whole-second timestamps
+retain their original precision.
 
 All frame intervals are **start-inclusive and end-exclusive** in project frames.
 Caption boundaries are converted from milliseconds using the exact project rate and
@@ -75,6 +80,8 @@ The root contains:
 - `summary`: sequence duration, track/media/clip counts, coverage frame totals,
   counts by category and complete finding count.
 - `tracks`: per-track metrics in project order, with stable track IDs and flags.
+  `changedClips` counts changed readable placements; `summary.changedMedia` counts
+  affected distinct used assets. `changed-media` findings are warnings.
 - `findings`: ordered detail rows, with stable category codes, display title,
   subject, object/track IDs where applicable, frame and timecode bounds and
   whether the starting frame is seekable.

@@ -69,6 +69,31 @@ private slots:
         QVERIFY(bundles.result().value(QStringLiteral("projectMatches")).toBool());
     }
 
+    void estimatesAnEmptyProjectWithoutCreatingFiles()
+    {
+        ui::ProjectController project;
+        QVERIFY(project.newProject(0, QStringLiteral("Size estimate")));
+        const Project before = project.project();
+        const bool wasModified = project.isModified();
+        const QString undoText = project.undoText();
+        ui::ProjectBundleController bundles(&project);
+        QVERIFY(bundles.estimateBundle(false));
+        QVERIFY(bundles.busy());
+        QVERIFY(!bundles.createBundle(m_dir.path(), QStringLiteral("forbidden"), false));
+        QTRY_VERIFY_WITH_TIMEOUT(!bundles.busy(), 10000);
+        const QVariantMap result = bundles.result();
+        QVERIFY2(result.value(QStringLiteral("success")).toBool(),
+                 qPrintable(result.value(QStringLiteral("message")).toString()));
+        QCOMPARE(result.value(QStringLiteral("operation")).toString(), QStringLiteral("estimate"));
+        QCOMPARE(result.value(QStringLiteral("files")).toInt(), 0);
+        QCOMPARE(result.value(QStringLiteral("bytes")).toString(), QStringLiteral("0"));
+        QCOMPARE(result.value(QStringLiteral("excludedAssets")).toInt(), 0);
+        QCOMPARE(project.project(), before);
+        QCOMPARE(project.isModified(), wasModified);
+        QCOMPARE(project.undoText(), undoText);
+        QVERIFY(!QFileInfo::exists(m_dir.filePath(QStringLiteral("forbidden"))));
+    }
+
     void invalidNamesAndExistingDirectoriesAreRefused()
     {
         ui::ProjectController project;

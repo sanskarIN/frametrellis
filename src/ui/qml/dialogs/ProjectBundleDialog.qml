@@ -100,6 +100,12 @@ FtDialog {
                     wrapMode: Text.WordWrap
                 }
                 FtButton {
+                    text: qsTr("Estimate media size")
+                    objectName: "bundleEstimateSize"
+                    enabled: !dialog.bundles.busy
+                    onClicked: dialog.bundles.estimateBundle(usedOnly.checked)
+                }
+                FtButton {
                     text: qsTr("Create portable project")
                     objectName: "projectBundleCreate"
                     primary: true
@@ -210,6 +216,14 @@ FtDialog {
                     color: Theme.textMuted
                     textFormat: Text.PlainText
                     wrapMode: Text.WrapAnywhere
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: dialog.outcome.operation === "estimate" && dialog.outcome.success
+                    text: qsTr("%1 unused source(s) excluded. Estimate excludes project metadata.")
+                        .arg(dialog.outcome.excludedAssets || 0)
+                    color: Theme.textMuted
+                    wrapMode: Text.WordWrap
                 }
                 Text {
                     Layout.fillWidth: true

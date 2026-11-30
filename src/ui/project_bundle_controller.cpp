@@ -139,6 +139,32 @@ bool ProjectBundleController::createBundle(const QString& parentPath, const QStr
         QStringLiteral("create"));
 }
 
+bool ProjectBundleController::estimateBundle(bool usedOnly)
+{
+    if (m_busy) {
+        return false;
+    }
+    const Project snapshot = m_project->project();
+    return start(
+        [snapshot, usedOnly](const std::shared_ptr<WorkState>& state) -> Result<QVariantMap> {
+            const auto estimate = project_bundle::plan(
+                snapshot, project_bundle::Options{usedOnly},
+                [state] { return state->cancelled.load(); });
+            if (!estimate) {
+                return estimate.error();
+            }
+            return QVariantMap{
+                {QStringLiteral("files"), static_cast<int>(estimate->files.size())},
+                {QStringLiteral("size"), displayBytes(estimate->bytes)},
+                {QStringLiteral("bytes"), QString::number(estimate->bytes)},
+                {QStringLiteral("excludedAssets"), estimate->excludedAssets},
+                {QStringLiteral("message"),
+                 QStringLiteral("Media estimate complete. No files were copied.")},
+            };
+        },
+        QStringLiteral("estimate"));
+}
+
 bool ProjectBundleController::verifyBundle(const QString& path)
 {
     if (m_busy) {

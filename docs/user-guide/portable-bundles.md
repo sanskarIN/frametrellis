@@ -4,6 +4,18 @@ Use **File → Portable Project Bundle…** to create an independent, editable c
 of the current project, including the source media. This is not a video export,
 a ZIP archive, or a copy of the editor itself.
 
+## Estimate required media space
+
+Before copying, select the *used-only* preference and choose
+**Estimate media size**. This read-only worker checks each included source's
+availability, known size and imported timestamp. It reports the number of
+files, source-media bytes and excluded unused sources without writing files
+or modifying the editor's project/undo state.
+
+The estimate is a snapshot, not a free-space reservation. It excludes
+project/manifest overhead and cannot predict later filesystem changes.
+Missing or changed included sources must be relinked or reprobed first.
+
 ## Create a bundle
 
 1. Choose an existing parent folder on a drive with sufficient free space.

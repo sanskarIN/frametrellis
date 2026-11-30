@@ -25,6 +25,7 @@ upgrading: projects using newer v2–v6 formats may not open in the older v1.3.1
 - [Exporting an edit decision list](#exporting-a-picture-edit-decision-list)
 - [Faster export profiles](faster-export.md)
 - [Missing media and recovery](#missing-media-and-recovery)
+- [Guided missing-media relink review (development)](guided-relink-review.md)
 - [Troubleshooting](#troubleshooting)
 - [Keyboard shortcuts](keyboard-shortcuts.md)
 - [Supported formats](formats.md)

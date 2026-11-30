@@ -39,6 +39,7 @@ AppController::AppController(const Status& engineStatus, const QString& renderHe
     m_project = std::make_unique<ProjectController>();
     m_bundles = std::make_unique<ProjectBundleController>(m_project.get());
     m_media = std::make_unique<MediaController>(m_project.get(), m_thumbnails);
+    m_relinkReview = std::make_unique<RelinkReviewController>(m_project.get(), m_media.get());
     m_playback = std::make_unique<PlaybackController>(m_project.get());
     m_timeline = std::make_unique<TimelineController>(m_project.get(), m_playback.get());
     m_subtitles = std::make_unique<SubtitleController>(m_project.get(), m_playback.get());
@@ -68,6 +69,10 @@ AppController::AppController(const Status& engineStatus, const QString& renderHe
     });
     connect(m_project.get(), &ProjectController::statusMessage, this, &AppController::showStatus);
     connect(m_media.get(), &MediaController::statusMessage, this, &AppController::showStatus);
+    connect(m_relinkReview.get(), &RelinkReviewController::statusMessage, this,
+            &AppController::showStatus);
+    connect(m_relinkReview.get(), &RelinkReviewController::errorOccurred, this,
+            &AppController::errorOccurred);
     connect(m_timeline.get(), &TimelineController::statusMessage, this, &AppController::showStatus);
     connect(m_subtitles.get(), &SubtitleController::statusMessage, this,
             &AppController::showStatus);
@@ -91,6 +96,7 @@ AppController::~AppController()
     m_subtitles.reset();
     m_timeline.reset();
     m_playback.reset();
+    m_relinkReview.reset();
     m_media.reset();
     m_project.reset();
 }

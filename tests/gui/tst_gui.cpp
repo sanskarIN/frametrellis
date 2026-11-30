@@ -5014,9 +5014,9 @@ private slots:
         const QString undoLabel = controller->undoText();
         const bool dirty = controller->isModified();
         const QString path = controller->filePath();
-        const QStringList dialogs{QStringLiteral("timelineReviewDialog"),
-                                  QStringLiteral("checkpointDialog"),
-                                  QStringLiteral("projectBundleDialog")};
+        const QStringList dialogs{
+            QStringLiteral("timelineReviewDialog"), QStringLiteral("checkpointDialog"),
+            QStringLiteral("projectBundleDialog"), QStringLiteral("relinkReviewDialog")};
         QTRY_VERIFY(m_window->property("editKeys").toBool());
         for (const QString& name : dialogs) {
             QObject* dialog = m_window->findChild<QObject*>(name);

@@ -23,6 +23,7 @@ ApplicationWindow {
                                        || previewFrameDialog.visible || clipListDialog.visible || mediaAuditCsvDialog.visible || preciseGapDialog.visible
                                        || timelineReviewDialog.visible || timelineReviewJsonDialog.visible || timelineReviewHtmlDialog.visible
                                        || customPictureDialog.visible || mediaPanel.excerptDialogOpen || projectBundleDialog.visible
+                                       || relinkReviewDialog.visible
     readonly property bool editKeys: !dialogOpen
     readonly property bool sourceMode: monitorTabs.currentIndex === 1
 
@@ -362,6 +363,11 @@ ApplicationWindow {
             MenuSeparator {}
             Action { text: qsTr("Check for Missing Media"); onTriggered: window.app.media.rescan() }
             Action {
+                text: qsTr("Review Missing Media Candidates…")
+                enabled: window.editKeys && window.app.media.model.missingCount > 0
+                onTriggered: relinkReviewDialog.open()
+            }
+            Action {
                 text: qsTr("Relink Missing Media from Folder…")
                 enabled: window.app.media.model.missingCount > 0 && !window.app.media.importing
                 onTriggered: relinkFolderDialog.open()
@@ -644,6 +650,7 @@ ApplicationWindow {
         }
     }
     ProjectBundleDialog { id: projectBundleDialog; app: window.app }
+    RelinkReviewDialog { id: relinkReviewDialog; app: window.app }
     FileDialog {
         id: openDialog
         title: qsTr("Open project")

@@ -46,6 +46,7 @@ class AppController : public QObject
     Q_PROPERTY(QVariantList links READ links CONSTANT)
     Q_PROPERTY(QVariantMap about READ about CONSTANT)
     Q_PROPERTY(bool firstRun READ firstRun NOTIFY firstRunChanged)
+    Q_PROPERTY(bool whatsNewPending READ whatsNewPending NOTIFY whatsNewPendingChanged)
     Q_PROPERTY(QString theme READ theme WRITE setTheme NOTIFY themeChanged)
 
 public:
@@ -68,6 +69,7 @@ public:
     [[nodiscard]] QVariantList links() const;
     [[nodiscard]] QVariantMap about() const;
     [[nodiscard]] bool firstRun() const { return m_firstRun; }
+    [[nodiscard]] bool whatsNewPending() const { return m_whatsNewPending; }
     [[nodiscard]] QString theme() const { return m_theme; }
     void setTheme(const QString& theme);
 
@@ -85,6 +87,7 @@ public:
     Q_INVOKABLE QString diagnostics() const;
     Q_INVOKABLE void copyText(const QString& text) const;
     Q_INVOKABLE void finishFirstRun();
+    Q_INVOKABLE void markWhatsNewSeen();
     /// Called when the main window closes after the user decided about unsaved changes.
     Q_INVOKABLE void prepareQuit(bool keepAutosave);
 
@@ -92,6 +95,7 @@ signals:
     void statusMessageChanged();
     void errorOccurred(const QString& title, const QString& message);
     void firstRunChanged();
+    void whatsNewPendingChanged();
     void themeChanged();
 
 private:
@@ -100,6 +104,7 @@ private:
     QString m_status;
     QTimer m_statusTimer;
     bool m_firstRun = true;
+    bool m_whatsNewPending = false;
     QString m_theme;
     std::shared_ptr<ThumbnailRegistry> m_thumbnails;
     std::shared_ptr<media::ThumbnailCache> m_thumbnailCache;

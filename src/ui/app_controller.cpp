@@ -35,6 +35,12 @@ AppController::AppController(const Status& engineStatus, const QString& renderHe
     QSettings settings;
     m_firstRun = !settings.value(QStringLiteral("app/firstRunDone"), false).toBool();
     m_theme = settings.value(QStringLiteral("app/theme"), QStringLiteral("dark")).toString();
+    // Only the featured 1.6.0 introduction is currently authored. Later
+    // releases must supply their own highlights before prompting users.
+    const QString seenVersion =
+        settings.value(QStringLiteral("app/whatsNewSeenVersion")).toString();
+    m_whatsNewPending =
+        version() == QLatin1String("1.6.0") && seenVersion != QLatin1String("1.6.0");
 
     m_project = std::make_unique<ProjectController>();
     m_bundles = std::make_unique<ProjectBundleController>(m_project.get());
@@ -222,6 +228,16 @@ void AppController::finishFirstRun()
         QSettings().setValue(QStringLiteral("app/firstRunDone"), true);
         emit firstRunChanged();
     }
+}
+
+void AppController::markWhatsNewSeen()
+{
+    if (!m_whatsNewPending) {
+        return;
+    }
+    m_whatsNewPending = false;
+    QSettings().setValue(QStringLiteral("app/whatsNewSeenVersion"), QStringLiteral("1.6.0"));
+    emit whatsNewPendingChanged();
 }
 
 void AppController::setTheme(const QString& theme)

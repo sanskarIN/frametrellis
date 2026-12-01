@@ -12,9 +12,15 @@ FtDialog {
 
     required property AppController app
     signal importRequested()
+    signal whatsNewRequested()
     implicitWidth: 600
     closePolicy: Popup.CloseOnEscape
-    onClosed: app.finishFirstRun()
+    // First-time users have already seen onboarding. Do not surprise them
+    // with an additional upgrade announcement on the following launch.
+    onClosed: {
+        app.finishFirstRun()
+        app.markWhatsNewSeen()
+    }
 
     contentItem: ColumnLayout {
         spacing: Theme.spacingL
@@ -58,6 +64,10 @@ FtDialog {
     footer: DialogButtons {
         Item { Layout.fillWidth: true }
         FtButton { text: qsTr("Explore first"); onClicked: dialog.close() }
+        FtButton {
+            text: qsTr("What's New")
+            onClicked: { dialog.close(); dialog.whatsNewRequested() }
+        }
         FtButton {
             text: qsTr("Import media")
             primary: true

@@ -175,11 +175,51 @@ private slots:
         QObject* welcome = m_window->findChild<QObject*>(QStringLiteral("welcome"));
         QVERIFY(welcome);
         QVERIFY(welcome->property("visible").toBool());
+        // On a clean installation the first-run guide takes priority over
+        // the update screen; closing it acknowledges the bundled highlights.
+        QVERIFY(m_app->whatsNewPending());
         screenshot(QStringLiteral("01-welcome"));
         QTest::keyClick(m_window, Qt::Key_Escape);
         QVERIFY(QTest::qWaitFor([&] { return !welcome->property("visible").toBool(); }, 2000));
         QVERIFY(!m_app->firstRun());
+        QTRY_VERIFY(!m_app->whatsNewPending());
+        QCOMPARE(QSettings().value(QStringLiteral("app/whatsNewSeenVersion")).toString(),
+                 QStringLiteral("1.6.0"));
         screenshot(QStringLiteral("02-empty-workspace"));
+    }
+
+    void whatsNewDialogIsReadOnlyAndCanBeReopenedOffline()
+    {
+        QObject* dialog = m_window->findChild<QObject*>(QStringLiteral("whatsNewDialog"));
+        QVERIFY(dialog);
+        const Project before = m_app->project()->project();
+        const bool modified = m_app->project()->isModified();
+        const QString undo = m_app->project()->undoText();
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(!m_window->property("editKeys").toBool());
+        for (int n = 1; n <= 3; ++n) {
+            QQuickItem* title =
+                findItem(m_window->contentItem(), QStringLiteral("whatsNewFeatureTitle%1").arg(n));
+            QVERIFY(title);
+            QVERIFY(!title->property("text").toString().isEmpty());
+        }
+        QQuickItem* compatibility =
+            findItem(m_window->contentItem(), QStringLiteral("whatsNewCompatibilityNote"));
+        QVERIFY(compatibility);
+        QVERIFY(compatibility->property("text").toString().contains(QStringLiteral("project")));
+        screenshot(QStringLiteral("whats-new-1.6.0"));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(m_window->property("editKeys").toBool());
+        QCOMPARE(m_app->project()->project(), before);
+        QCOMPARE(m_app->project()->isModified(), modified);
+        QCOMPARE(m_app->project()->undoText(), undo);
+        // Repeat via Help or direct open; the preference does not hide it.
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
     }
 
     void aboutDialogIncludesBuildRevisionInLocalDiagnostics()

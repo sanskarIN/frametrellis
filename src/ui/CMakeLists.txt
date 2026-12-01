@@ -27,6 +27,7 @@ qt_add_qml_module(ft_ui
         qml/controls/PanelFrame.qml
         qml/controls/ValueSlider.qml
         qml/dialogs/AboutDialog.qml
+        qml/dialogs/WhatsNewDialog.qml
         qml/dialogs/ConfirmDialog.qml
         qml/dialogs/CheckpointDialog.qml
         qml/dialogs/CheckpointCompareDialog.qml

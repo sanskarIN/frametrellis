@@ -39,8 +39,8 @@ AppController::AppController(const Status& engineStatus, const QString& renderHe
     // releases must supply their own highlights before prompting users.
     const QString seenVersion =
         settings.value(QStringLiteral("app/whatsNewSeenVersion")).toString();
-    m_whatsNewPending = version() == QLatin1String("1.6.0") &&
-                        seenVersion != QLatin1String("1.6.0");
+    m_whatsNewPending =
+        version() == QLatin1String("1.6.0") && seenVersion != QLatin1String("1.6.0");
 
     m_project = std::make_unique<ProjectController>();
     m_bundles = std::make_unique<ProjectBundleController>(m_project.get());

@@ -199,8 +199,8 @@ private slots:
         QTRY_VERIFY(dialog->property("visible").toBool());
         QVERIFY(!m_window->property("editKeys").toBool());
         for (int n = 1; n <= 3; ++n) {
-            QQuickItem* title = findItem(m_window->contentItem(),
-                                         QStringLiteral("whatsNewFeatureTitle%1").arg(n));
+            QQuickItem* title =
+                findItem(m_window->contentItem(), QStringLiteral("whatsNewFeatureTitle%1").arg(n));
             QVERIFY(title);
             QVERIFY(!title->property("text").toString().isEmpty());
         }

@@ -23,6 +23,7 @@ ApplicationWindow {
                                        || previewFrameDialog.visible || clipListDialog.visible || mediaAuditCsvDialog.visible || preciseGapDialog.visible
                                        || timelineReviewDialog.visible || timelineReviewJsonDialog.visible || timelineReviewHtmlDialog.visible
                                        || customPictureDialog.visible || mediaPanel.excerptDialogOpen || projectBundleDialog.visible
+                                       || whatsNewDialog.visible
     readonly property bool editKeys: !dialogOpen
     readonly property bool sourceMode: monitorTabs.currentIndex === 1
 
@@ -115,6 +116,8 @@ ApplicationWindow {
             recoveryDialog.open()
         else if (app.firstRun)
             welcome.open()
+        else if (app.whatsNewPending)
+            whatsNewDialog.open()
     }
 
     Connections {
@@ -433,6 +436,7 @@ ApplicationWindow {
             title: qsTr("&Help")
             Action { text: qsTr("&Keyboard Shortcuts"); shortcut: "F1"; onTriggered: shortcutsDialog.open() }
             Action { text: qsTr("&Getting Started"); onTriggered: welcome.open() }
+            Action { text: qsTr("What's &New in 1.6.0"); onTriggered: whatsNewDialog.open() }
             Action { text: qsTr("&Documentation"); onTriggered: window.app.openUrl("https://sanskarin.github.io/frametrellis/docs/") }
             Action { text: qsTr("&Report an Issue"); onTriggered: window.app.openUrl("https://github.com/sanskarIN/frametrellis/issues") }
             MenuSeparator {}
@@ -958,6 +962,7 @@ ApplicationWindow {
     TitleDialog { id: titleDialog; objectName: "titleDialog"; app: window.app }
     ExportDialog { id: exportDialog; objectName: "exportDialog"; app: window.app }
     AboutDialog { id: aboutDialog; objectName: "aboutDialog"; app: window.app }
+    WhatsNewDialog { id: whatsNewDialog; objectName: "whatsNewDialog"; app: window.app }
     ShortcutsDialog { id: shortcutsDialog }
     GoToTimecodeDialog { id: goToTimecodeDialog; objectName: "goToTimecodeDialog"; app: window.app }
     MarkerDialog { id: markerDialog; objectName: "markerDialog"; app: window.app }
@@ -970,7 +975,13 @@ ApplicationWindow {
         onExportWebVttRequested: subtitleVttExportDialog.open()
         onExportTranscriptRequested: subtitleTranscriptExportDialog.open()
     }
-    WelcomeOverlay { id: welcome; objectName: "welcome"; app: window.app; onImportRequested: importDialog.open() }
+    WelcomeOverlay {
+        id: welcome
+        objectName: "welcome"
+        app: window.app
+        onImportRequested: importDialog.open()
+        onWhatsNewRequested: whatsNewDialog.open()
+    }
     MessageBox { id: messageBox }
 
     ConfirmDialog {

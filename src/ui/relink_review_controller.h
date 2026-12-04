@@ -86,7 +86,7 @@ private:
     void publishResult(media::relink_review::Report result);
     void rebuildView();
     void setFailure(const QString& message);
-    [[nodiscard]] bool ownsCurrentProject() const;
+    [[nodiscard]] const media::relink_review::Report* currentProjectReport() const;
     [[nodiscard]] QString approvedExportPath(const QString& pathOrUrl) const;
     [[nodiscard]] bool writeNewFile(const QString& path, const QByteArray& bytes);
 

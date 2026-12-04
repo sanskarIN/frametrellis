@@ -274,17 +274,33 @@ private slots:
         QVERIFY(result);
         const auto full = toJson(*result, true);
         const auto redacted = toJson(*result, false);
-        const QByteArray fullText = QJsonDocument(full).toJson();
-        const QByteArray safeText = QJsonDocument(redacted).toJson();
-        QVERIFY(fullText.contains(dir.path().toUtf8()));
-        QVERIFY(!safeText.contains(dir.path().toUtf8()));
-        QVERIFY(!safeText.contains("/moved/offline/"));
+        const auto fullRow = full.value(QStringLiteral("entries")).toArray().at(0).toObject();
+        const auto safeRow = redacted.value(QStringLiteral("entries")).toArray().at(0).toObject();
+        const auto fullChoices = fullRow.value(QStringLiteral("candidates")).toArray();
+        const auto safeChoices = safeRow.value(QStringLiteral("candidates")).toArray();
+        QCOMPARE(fullChoices.size(), 1);
+        QCOMPARE(safeChoices.size(), 1);
+        const auto fullChoice = fullChoices.at(0).toObject();
+        const auto safeChoice = safeChoices.at(0).toObject();
+        QCOMPARE(full.value(QStringLiteral("searchRoot")).toString(),
+                 QDir::toNativeSeparators(dir.path()).simplified());
+        QCOMPARE(fullChoice.value(QStringLiteral("path")).toString(),
+                 QDir::toNativeSeparators(candidate).simplified());
+        QVERIFY(fullRow.contains(QStringLiteral("missingPath")));
+        QVERIFY(!redacted.contains(QStringLiteral("searchRoot")));
+        QVERIFY(!safeRow.contains(QStringLiteral("missingPath")));
+        QVERIFY(!safeChoice.contains(QStringLiteral("path")));
+        QCOMPARE(safeChoice.value(QStringLiteral("filename")).toString(),
+                 QStringLiteral("scene.wav"));
         QCOMPARE(full.value(QStringLiteral("schemaVersion")).toInt(), 1);
         QCOMPARE(redacted.value(QStringLiteral("format")).toString(),
                  QStringLiteral("frametrellis-relink-review"));
         QCOMPARE(entryNames(*result), QStringList{QStringLiteral("scene.wav")});
-        QVERIFY(describe(*result).contains(QStringLiteral("source")));
-        QVERIFY(!describe(*result).contains(dir.path()));
+        const QString description = describe(*result);
+        QVERIFY(description.contains(QStringLiteral("1. scene.wav [")));
+        QVERIFY(!description.contains(dir.path()));
+        QVERIFY(!description.contains(QDir::toNativeSeparators(dir.path())));
+        QVERIFY(!description.contains(QStringLiteral("/moved/offline/")));
     }
 
     void scanIgnoresUnusedWhenRequested()

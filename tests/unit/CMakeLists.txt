@@ -28,3 +28,47 @@ ft_add_test(tst_media_audit SOURCES tst_media_audit.cpp LIBS ft_project LABELS u
 ft_add_test(tst_timeline_review SOURCES tst_timeline_review.cpp LIBS ft_project LABELS unit)
 ft_add_test(tst_project_workflow_integration SOURCES tst_project_workflow_integration.cpp LIBS ft_project LABELS unit)
 ft_add_test(tst_rendering SOURCES tst_rendering.cpp LIBS ft_rendering LABELS unit)
+
+# Numerical processing primitives deliberately require no Qt/MLT at runtime.
+add_executable(tst_processing tst_processing.cpp)
+target_link_libraries(tst_processing PRIVATE ft_processing ft_compile_options)
+add_test(NAME tst_processing COMMAND tst_processing)
+set_tests_properties(tst_processing PROPERTIES LABELS unit)
+
+add_executable(bench_processing EXCLUDE_FROM_ALL ../benchmarks/bench_processing.cpp)
+target_link_libraries(bench_processing PRIVATE ft_processing ft_compile_options)
+
+add_executable(tst_processing_advanced tst_processing_advanced.cpp)
+target_link_libraries(tst_processing_advanced PRIVATE ft_processing ft_compile_options)
+add_test(NAME tst_processing_advanced COMMAND tst_processing_advanced)
+set_tests_properties(tst_processing_advanced PROPERTIES LABELS unit)
+add_executable(bench_processing_advanced EXCLUDE_FROM_ALL ../benchmarks/bench_processing_advanced.cpp)
+target_link_libraries(bench_processing_advanced PRIVATE ft_processing ft_compile_options)
+
+add_executable(tst_stabilization tst_stabilization.cpp)
+target_link_libraries(tst_stabilization PRIVATE ft_processing ft_compile_options)
+add_test(NAME tst_stabilization COMMAND tst_stabilization)
+set_tests_properties(tst_stabilization PROPERTIES LABELS unit)
+add_executable(bench_stabilization EXCLUDE_FROM_ALL ../benchmarks/bench_stabilization.cpp)
+target_link_libraries(bench_stabilization PRIVATE ft_processing ft_compile_options)
+
+add_executable(tst_audio_resampling tst_audio_resampling.cpp)
+target_link_libraries(tst_audio_resampling PRIVATE ft_processing ft_compile_options)
+add_test(NAME tst_audio_resampling COMMAND tst_audio_resampling)
+set_tests_properties(tst_audio_resampling PROPERTIES LABELS unit)
+
+add_executable(tst_audio_stream tst_audio_stream.cpp)
+target_link_libraries(tst_audio_stream PRIVATE ft_processing ft_compile_options)
+add_test(NAME tst_audio_stream COMMAND tst_audio_stream)
+set_tests_properties(tst_audio_stream PROPERTIES LABELS unit)
+add_executable(tst_render_graph tst_render_graph.cpp)
+target_link_libraries(tst_render_graph PRIVATE ft_processing ft_compile_options)
+add_test(NAME tst_render_graph COMMAND tst_render_graph)
+set_tests_properties(tst_render_graph PROPERTIES LABELS unit)
+add_executable(bench_stream_render EXCLUDE_FROM_ALL ../benchmarks/bench_stream_render.cpp)
+target_link_libraries(bench_stream_render PRIVATE ft_processing ft_compile_options)
+
+add_executable(tst_scopes_mapping_ring tst_scopes_mapping_ring.cpp)
+target_link_libraries(tst_scopes_mapping_ring PRIVATE ft_processing ft_compile_options)
+add_test(NAME tst_scopes_mapping_ring COMMAND tst_scopes_mapping_ring)
+set_tests_properties(tst_scopes_mapping_ring PROPERTIES LABELS unit)

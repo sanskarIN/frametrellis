@@ -137,6 +137,28 @@ private slots:
         QCOMPARE(data.peaks, (std::vector<std::uint8_t>{0, 64, 128, 255, 128, 64, 0}));
     }
 
+    void indexedWaveformMatchesEveryPixel()
+    {
+        media::WaveformData data;
+        data.binsPerSecond = 100;
+        data.peaks.resize(19001);
+        for (std::size_t i = 0; i < data.peaks.size(); ++i) {
+            data.peaks[i] = static_cast<std::uint8_t>((i * 113 + i / 19) % 253);
+        }
+        const media::PreparedWaveform prepared(data);
+        const QColor color(40, 154, 206, 170);
+        for (double start : {0.0, 0.635, 130.125, 191.0}) {
+            for (double duration : {0.027, 85.125, 250.0}) {
+                for (double gain : {0.0, 0.5, 2.0}) {
+                    const QSize size(71, 37);
+                    const auto flat =
+                        media::renderWaveform(data, start, duration, size, color, gain);
+                    QCOMPARE(prepared.render(start, duration, size, color, gain), flat);
+                }
+            }
+        }
+    }
+
     void cancelledRequestDoesNotInitializeOrOpenDecoder()
     {
         MediaInfo info;

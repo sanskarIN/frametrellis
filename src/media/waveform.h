@@ -3,6 +3,7 @@
 #pragma once
 
 #include "core/result.h"
+#include "media/waveform_peak_index.h"
 #include "project/media_asset.h"
 
 #include <QColor>
@@ -46,6 +47,22 @@ Result<WaveformData> computeWaveform(const QString& filePath, const MediaInfo& i
 /// or a null image for dimensions above 8192 x 512 or allocation failure.
 QImage renderWaveform(const WaveformData& data, double startSeconds, double seconds, QSize size,
                       const QColor& color, double gain = 1.0);
+
+/// Immutable waveform and exact range index for repeated timeline redraws.
+class PreparedWaveform
+{
+public:
+    explicit PreparedWaveform(WaveformData data);
+    PreparedWaveform(const PreparedWaveform&) = delete;
+    PreparedWaveform& operator=(const PreparedWaveform&) = delete;
+
+    [[nodiscard]] QImage render(double startSeconds, double seconds, QSize size,
+                                const QColor& color, double gain = 1.0) const;
+
+private:
+    WaveformData m_data;
+    detail::WaveformPeakIndex m_index;
+};
 
 /// Stores computed waveforms on disk, keyed by source identity and decode metadata.
 /// Only lowercase SHA-1 hex keys returned by keyFor() are accepted; malformed

@@ -33,6 +33,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'module-paths.ps1')
+. (Join-Path $PSScriptRoot 'crash-evidence.ps1')
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -166,12 +167,13 @@ function Test-Editor([string] $Folder, [string] $Project, [string] $What) {
     $stdout = Join-Path $Artifacts "editor-$Label-$What.stdout.log"
     $stderr = Join-Path $Artifacts "editor-$Label-$What.stderr.log"
     $smoke = Join-Path $Artifacts "editor-$Label-$What.smoke.log"
+    $crash = Join-Path $Artifacts "editor-$Label-$What.crash.json"
     $arguments = @('--screenshot', "`"$shot`"", '--screenshot-delay', '15000', "`"$Project`"")
     $backend = if ($env:QT_QUICK_BACKEND) { $env:QT_QUICK_BACKEND } else { 'default' }
     $audio = if ($env:SDL_AUDIODRIVER) { $env:SDL_AUDIODRIVER } else { 'default' }
     Write-Host "Starting independent GUI verification: $What (Qt Quick: $backend; SDL audio: $audio)"
     # A repeated manual verification must not accept artifacts from an earlier run.
-    foreach ($file in @($shot, $stdout, $stderr, $smoke)) {
+    foreach ($file in @($shot, $stdout, $stderr, $smoke, $crash)) {
         Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
     }
     # Qt Quick GUI applications often send diagnostics to the debugger instead of
@@ -182,6 +184,14 @@ function Test-Editor([string] $Folder, [string] $Project, [string] $What) {
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     Remove-Item Env:FT_GUI_SMOKE_LOG -ErrorAction SilentlyContinue
     $null = $process.Handle # keeps the exit code available after the process ends
+    $launchStartUtc = $null
+    try {
+        $launchStartUtc = $process.StartTime.ToUniversalTime()
+    } catch {
+        # An extremely early exit can make start metadata unavailable. Keep
+        # the failing launch and exit code; do not attribute unrelated events.
+        Write-Host 'Could not read the GUI process creation time.'
+    }
     Start-Sleep -Seconds 10
     if (-not $process.HasExited) {
         try {
@@ -208,7 +218,8 @@ function Test-Editor([string] $Folder, [string] $Project, [string] $What) {
         } else {
             Write-Host "  No checkpoint written: stalled before first checkpoint or log path unavailable."
         }
-        Write-CrashReport $process.StartTime $What
+        Write-FrameTrellisLaunchCrashReport -LaunchProcessId $process.Id -LaunchStartUtc $launchStartUtc `
+            -LaunchExecutable $exe -Destination $crash -Outcome 'timeout'
         return
     }
     Check ($process.ExitCode -eq 0) "$What editor started, opened the project and rendered its window (exit code $($process.ExitCode))"
@@ -221,35 +232,8 @@ function Test-Editor([string] $Folder, [string] $Project, [string] $What) {
             Write-Host "Last lines of Qt stderr ($stderr):"
             Get-Content $stderr -Tail 80 | ForEach-Object { Write-Host "  $_" }
         }
-        Write-CrashReport $process.StartTime $What
-    }
-}
-
-# Prints what Windows recorded about a crash (faulting module and offset) and the end of the
-# editor's own log, so that a failure can be diagnosed from the job log alone.
-function Write-CrashReport([datetime] $Since, [string] $What) {
-    Start-Sleep -Seconds 3 # Windows Error Reporting writes its event shortly after the crash
-    try {
-        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; StartTime = $Since } -ErrorAction Stop |
-            Select-Object -First 3 | ForEach-Object { Write-Host $_.Message }
-    } catch {
-        Write-Host "No crash event was recorded: $_"
-    }
-    # Qt's AppDataLocation differs by Qt version and whether an organisation name
-    # is included. Probe only the expected FrameTrellis locations; never scan a
-    # user's entire profile or copy unrelated application logs.
-    $roots = @($env:APPDATA, $env:LOCALAPPDATA) | Where-Object { $_ }
-    $logDirs = foreach ($root in $roots) {
-        Join-Path $root 'FrameTrellis\logs'
-        Join-Path $root 'FrameTrellis\FrameTrellis\logs'
-    }
-    $latest = $logDirs | ForEach-Object {
-        Get-ChildItem -LiteralPath $_ -Filter frametrellis.log -ErrorAction SilentlyContinue
-    } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($latest) {
-        Write-Host "Last lines of $($latest.FullName):"
-        Get-Content $latest.FullName -Tail 40 | ForEach-Object { Write-Host "  $_" }
-        Copy-Item $latest.FullName (Join-Path $Artifacts "editor-$Label-$What.app.log") -Force
+        Write-FrameTrellisLaunchCrashReport -LaunchProcessId $process.Id -LaunchStartUtc $launchStartUtc `
+            -LaunchExecutable $exe -Destination $crash -Outcome 'nonzero-exit' -ExitCode $process.ExitCode
     }
 }
 

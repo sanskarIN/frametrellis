@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -51,10 +52,10 @@ class ProxyMediaTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.cache = self.root / "cache"
 
-    def cli(self, *args, ok=True):
+    def cli(self, *args, ok=True, env=None):
         result = subprocess.run(
             [sys.executable, str(TOOL), "--cache", str(self.cache), *map(str, args)],
-            capture_output=True, text=True, check=ok,
+            capture_output=True, text=True, check=ok, env=env,
         )
         if not ok:
             self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -136,6 +137,62 @@ class ProxyMediaTests(unittest.TestCase):
         self.assertEqual(first["preview"], second["preview"])
         self.assertEqual({first["cache_hit"], second["cache_hit"]}, {False, True})
         self.assertEqual(len(list(self.cache.iterdir())), 1)
+
+    def select(self, source=None, digest=None, preset="draft", **kwargs):
+        return self.cli("resolve-preview", source or self.source,
+                        "--sha256", digest or hashlib.sha256(self.source.read_bytes()).hexdigest(),
+                        "--preset", preset, **kwargs)
+
+    def test_resolve_preview_does_not_create_cache_on_a_miss(self):
+        selection = self.select()
+        self.assertEqual((selection["kind"], selection["reason"]), ("original", "cache_miss"))
+        self.assertEqual(Path(selection["preview"]), self.source)
+        self.assertFalse(self.cache.exists())
+
+    def test_resolve_preview_only_uses_the_selected_preset_and_verified_relink(self):
+        generated = self.generate()
+        relink = self.root / "copy.mov"
+        shutil.copyfile(self.source, relink)
+        selection = self.select(relink)
+        self.assertEqual((selection["kind"], selection["reason"]), ("proxy", None))
+        self.assertEqual(selection["preview"], generated["preview"])
+        self.assertEqual(video_size(selection["preview"]), (480, 360))
+        fallback = self.select(relink, preset="review")
+        self.assertEqual((fallback["kind"], fallback["reason"]), ("original", "cache_miss"))
+        self.assertEqual(Path(fallback["preview"]), relink)
+        self.assertEqual(len(list(self.cache.iterdir())), 1)
+
+    def test_resolve_preview_falls_back_on_damaged_cache_without_repair(self):
+        movie = Path(self.generate()["preview"])
+        manifest = movie.parent / "manifest.json"
+        original_manifest = manifest.read_bytes()
+        for damaged in (b"truncated JSON {", b"[]", b"null"):
+            with self.subTest(manifest=damaged):
+                manifest.write_bytes(damaged)
+                result = self.select()
+                self.assertEqual((result["kind"], result["reason"]), ("original", "cache_invalid"))
+                self.assertEqual(Path(result["preview"]), self.source)
+                self.assertEqual(manifest.read_bytes(), damaged)
+        manifest.write_bytes(original_manifest)
+        movie.write_bytes(b"truncated movie")
+        self.assertEqual(self.select()["reason"], "cache_invalid")
+        self.assertEqual(movie.read_bytes(), b"truncated movie")
+
+    def test_resolve_preview_can_use_original_without_ffmpeg(self):
+        self.generate()
+        result = self.select(env=dict(os.environ, PATH=""))
+        self.assertEqual((result["kind"], result["reason"]), ("original", "encoder_unavailable"))
+        self.assertEqual(Path(result["preview"]), self.source)
+
+    def test_resolve_preview_rejects_missing_changed_or_cached_original(self):
+        movie = Path(self.generate()["preview"])
+        self.assertIn("proxy cache", self.select(movie, ok=False))
+        original = self.root / "relinked.mov"
+        original.write_bytes(b"unverified")
+        self.assertIn("does not match source identity", self.select(original, ok=False))
+        original.unlink()
+        self.select(original, ok=False)
+        self.assertIn("invalid source identity", self.select(digest="not-a-digest", ok=False))
 
     def test_encoder_progress_never_pollutes_json_receipt(self):
         result = subprocess.run(

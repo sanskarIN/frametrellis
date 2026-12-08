@@ -142,11 +142,19 @@ def validate_entry(entry, source_id, preset, encoder):
     if manifest.stat().st_size > 32768:
         raise ProxyError("oversized proxy manifest")
     receipt = json.loads(manifest.read_text(encoding="utf-8"))
-    if (receipt.get("source") != source_id or receipt.get("preset") != preset or
+    if (not isinstance(receipt, dict) or receipt.get("source") != source_id or
+            receipt.get("preset") != preset or
             receipt.get("schema") != VERSION or receipt.get("encoder") != encoder or
             receipt.get("proxy") != identity(movie)):
         raise ProxyError("cache entry validation failed")
     return movie
+
+
+def encoder_version(ffmpeg):
+    lines = run(ffmpeg, "-version").splitlines()
+    if not lines or not lines[0].startswith("ffmpeg version "):
+        raise ProxyError("cannot identify FFmpeg encoder")
+    return lines[0]
 
 
 def make_proxy(source, cache, preset, ffmpeg="ffmpeg", ffprobe="ffprobe", progress=False):
@@ -158,7 +166,7 @@ def make_proxy(source, cache, preset, ffmpeg="ffmpeg", ffprobe="ffprobe", progre
         raise ProxyError("original media must be outside the disposable proxy cache")
     cache.mkdir(parents=True, exist_ok=True)
     source_id = identity(source)
-    encoder = run(ffmpeg, "-version").splitlines()[0]
+    encoder = encoder_version(ffmpeg)
     key = cache_key(source_id, preset, encoder)
     entry = cache / key
     if entry.exists() or entry.is_symlink():
@@ -223,14 +231,51 @@ def make_proxy(source, cache, preset, ffmpeg="ffmpeg", ffprobe="ffprobe", progre
     return validate_entry(entry, source_id, preset, encoder), False, source_id
 
 
+def verified_original(path, cache, expected):
+    path = path.resolve(strict=True)
+    if path.is_relative_to(cache):
+        raise ProxyError("original cannot be a file inside the proxy cache")
+    if not path.is_file():
+        raise ProxyError("source must be a regular file")
+    if not HEX64.fullmatch(expected):
+        raise ProxyError("invalid source identity")
+    source_id = identity(path)
+    if source_id["sha256"] != expected:
+        raise ProxyError("original media does not match source identity")
+    return path, source_id
+
+
 def export_original(path, cache, expected):
     """Return only the exact original, including after an explicit relink."""
-    path = path.resolve(strict=True)
-    if path.is_relative_to(cache.resolve()):
-        raise ProxyError("export cannot use files from the proxy cache")
-    if not HEX64.fullmatch(expected) or identity(path)["sha256"] != expected:
-        raise ProxyError("original media does not match source identity")
-    return path
+    original, _ = verified_original(path, cache.resolve(), expected)
+    return original
+
+
+def resolve_preview(path, cache, expected, preset, ffmpeg="ffmpeg"):
+    """Select a verified preview without creating or repairing cache entries."""
+    cache = cache.resolve()
+    original, source_id = verified_original(path, cache, expected)
+
+    def selection(media, reason):
+        return {"preview": str(media), "kind": "original" if media == original else "proxy",
+                "source": source_id, "reason": reason}
+
+    # The original has already been verified. Any uncertainty in the disposable
+    # cache can therefore fall back to that original rather than blocking playback.
+    if not cache.is_dir():
+        return selection(original, "cache_miss")
+    try:
+        encoder = encoder_version(ffmpeg)
+    except ProxyError:
+        return selection(original, "encoder_unavailable")
+    entry = cache / cache_key(source_id, preset, encoder)
+    if not entry.exists() and not entry.is_symlink():
+        return selection(original, "cache_miss")
+    try:
+        movie = validate_entry(entry, source_id, preset, encoder)
+    except (ProxyError, OSError, ValueError):
+        return selection(original, "cache_invalid")
+    return selection(movie, None)
 
 
 def main(argv=None):
@@ -241,6 +286,10 @@ def main(argv=None):
     create.add_argument("source", type=Path)
     create.add_argument("--preset", choices=PRESETS, default="balanced")
     create.add_argument("--progress", action="store_true", help="emit FFmpeg progress on stderr")
+    preview = commands.add_parser("resolve-preview")
+    preview.add_argument("source", type=Path)
+    preview.add_argument("--sha256", required=True)
+    preview.add_argument("--preset", choices=PRESETS, default="balanced")
     export = commands.add_parser("export-source")
     export.add_argument("source", type=Path)
     export.add_argument("--sha256", required=True)
@@ -251,6 +300,8 @@ def main(argv=None):
                 args.source, args.cache, args.preset, progress=args.progress,
             )
             result = {"preview": str(movie), "cache_hit": hit, "source": source}
+        elif args.action == "resolve-preview":
+            result = resolve_preview(args.source, args.cache, args.sha256, args.preset)
         else:
             original = export_original(args.source, args.cache, args.sha256)
             result = {"export_original": str(original)}

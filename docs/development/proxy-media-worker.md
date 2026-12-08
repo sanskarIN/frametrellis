@@ -6,8 +6,20 @@ playback, project files, the native export pipeline or user preferences.
 
 ```sh
 python tools/proxy_media.py --cache ./local-proxy-cache generate original.mov --preset draft --progress
+python tools/proxy_media.py --cache ./local-proxy-cache resolve-preview original.mov --preset draft --sha256 <source-sha-from-receipt>
 python tools/proxy_media.py --cache ./local-proxy-cache export-source original.mov --sha256 <source-sha-from-receipt>
 ```
+
+`resolve-preview` is a read-only worker entry point for an editor to call
+after loading or relinking local media. Supply the original SHA-256 recorded
+when the media was added, and the intended proxy preset. A cache hit returns
+`kind: "proxy"` and `reason: null`; otherwise the exact verified original is
+returned with `kind: "original"` and `reason` set to `cache_miss`,
+`cache_invalid`, or `encoder_unavailable`. Missing or mismatched originals
+fail even when a proxy exists. This command never regenerates, repairs, or
+deletes cache entries. It hashes media and should run off the UI thread.
+Use `export-source`, not the preview path, for final exports. These commands do
+not wire up the Qt editor.
 
 The first command emits one JSON receipt on stdout and optional FFmpeg
 encoding progress on stderr. The three named presets cap height at 360, 540

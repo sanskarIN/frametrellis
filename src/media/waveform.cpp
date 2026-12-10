@@ -226,7 +226,7 @@ PreparedWaveform::PreparedWaveform(WaveformData data)
 {}
 
 QImage PreparedWaveform::render(double startSeconds, double seconds, QSize size,
-                               const QColor& color, double gain) const
+                                const QColor& color, double gain) const
 {
     return renderWaveformImpl(m_data, startSeconds, seconds, size, color, gain, &m_index);
 }

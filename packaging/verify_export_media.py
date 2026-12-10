@@ -53,7 +53,7 @@ def color_metadata_problems(video: dict, expected_profile: str) -> list[str]:
         return [f"unknown expected color profile: {expected_profile!r}"]
     return [
         f"{field}: got {video.get(field)!r}; expected {value!r} for {expected_profile}"
-        for field, value in zip(COLOR_FIELDS, COLOR_PROFILES[expected_profile])
+        for field, value in zip(COLOR_FIELDS, COLOR_PROFILES[expected_profile], strict=True)
         if video.get(field) != value
     ]
 
@@ -83,7 +83,9 @@ def chart_problems(frame: bytes, width: int, height: int) -> list[str]:
     for index, (name, codes) in enumerate(CHART_CODES):
         x = ((2 * (index % 3) + 1) * width // 6) & ~1
         y = ((2 * (index // 3) + 1) * height // 4) & ~1
-        for channel, expected, (offset, stride, scale) in zip(("Y", "Cb", "Cr"), codes, planes):
+        for channel, expected, (offset, stride, scale) in zip(
+            ("Y", "Cb", "Cr"), codes, planes, strict=True
+        ):
             radius = CHART_RADIUS // scale
             left, top = x // scale - radius, y // scale - radius
             size = 2 * radius
@@ -348,7 +350,9 @@ def main() -> int:
         args.color_profile != "bt709-limited"
         or not chart_dimensions_supported(args.width, args.height)
     ):
-        parser.error("--bt709-chart requires --color-profile bt709-limited and supported dimensions")
+        parser.error(
+            "--bt709-chart requires --color-profile bt709-limited and supported dimensions"
+        )
     fps = parse_rate(args.fps)
     if fps is None or args.width <= 0 or args.height <= 0 or (
         not math.isfinite(args.duration) or args.duration <= 0

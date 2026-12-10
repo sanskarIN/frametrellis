@@ -25,8 +25,8 @@ std::uint8_t flatMax(std::span<const std::uint8_t> data, std::size_t begin, std:
 bool verify()
 {
     std::mt19937 random(0x46545746u);
-    constexpr std::size_t sizes[] = {0, 1, 63, 64, 65, 127, 128, 129, 191, 193,
-                                      255, 257, 1001, 8193, 65537};
+    constexpr std::size_t sizes[] = {0,   1,   63,  64,  65,   127,  128,  129,
+                                     191, 193, 255, 257, 1001, 8193, 65537};
     std::size_t checked = 0;
     for (const auto size : sizes) {
         // Use a broad but sparse signal. A saturated random signal would
@@ -75,7 +75,7 @@ bool verify()
     return true;
 }
 
-template<class F>
+template <class F>
 auto benchmark(F&& query, std::size_t binCount, std::size_t width)
 {
     const auto start = std::chrono::steady_clock::now();
@@ -87,7 +87,8 @@ auto benchmark(F&& query, std::size_t binCount, std::size_t width)
             sum += query(begin, end);
         }
     }
-    const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+    const std::chrono::duration<double, std::milli> elapsed =
+        std::chrono::steady_clock::now() - start;
     return std::pair(sum, elapsed.count());
 }
 
@@ -102,13 +103,14 @@ bool measure()
     }
     const auto setup = std::chrono::steady_clock::now();
     const WaveformPeakIndex index(peaks);
-    const std::chrono::duration<double, std::milli> build = std::chrono::steady_clock::now() - setup;
+    const std::chrono::duration<double, std::milli> build =
+        std::chrono::steady_clock::now() - setup;
     std::cout << "Index build: " << build.count() << " ms; " << index.indexBytes() << " bytes\n";
     for (const std::size_t width : {512, 1920}) {
-        const auto flat = benchmark([&](auto a, auto b) { return flatMax(peaks, a, b); },
-                                    peaks.size(), width);
-        const auto indexed =
-            benchmark([&](auto a, auto b) { return index.maximum(peaks, a, b); }, peaks.size(), width);
+        const auto flat =
+            benchmark([&](auto a, auto b) { return flatMax(peaks, a, b); }, peaks.size(), width);
+        const auto indexed = benchmark([&](auto a, auto b) { return index.maximum(peaks, a, b); },
+                                       peaks.size(), width);
         if (flat.first != indexed.first) {
             return false;
         }
@@ -122,5 +124,6 @@ bool measure()
 
 int main(int argc, char** argv)
 {
-    return verify() && (argc <= 1 || std::string_view(argv[1]) != "--benchmark" || measure()) ? 0 : 1;
+    return verify() && (argc <= 1 || std::string_view(argv[1]) != "--benchmark" || measure()) ? 0
+                                                                                              : 1;
 }

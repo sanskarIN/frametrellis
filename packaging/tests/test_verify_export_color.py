@@ -62,7 +62,8 @@ class ExportColorTests(unittest.TestCase):
         frame = chart_frame(WIDTH, HEIGHT)
         pixels = WIDTH * HEIGHT
         exchanged = frame[:pixels] + frame[pixels * 5 // 4:] + frame[pixels:pixels * 5 // 4]
-        self.assertTrue(any("red Cr" in p for p in checker.chart_problems(exchanged, WIDTH, HEIGHT)))
+        problems = checker.chart_problems(exchanged, WIDTH, HEIGHT)
+        self.assertTrue(any("red Cr" in problem for problem in problems))
 
     def test_malformed_frame_cannot_pass(self):
         for width, height in [(WIDTH, HEIGHT), (95, 64), (16_384, 16_384)]:
@@ -71,15 +72,17 @@ class ExportColorTests(unittest.TestCase):
     def test_required_metadata_is_exact_and_complete(self):
         for profile, codes in checker.COLOR_PROFILES.items():
             with self.subTest(profile=profile):
-                tags = dict(zip(checker.COLOR_FIELDS, codes))
+                tags = dict(zip(checker.COLOR_FIELDS, codes, strict=True))
                 self.assertEqual(checker.color_metadata_problems(tags, profile), [])
-                for field in tags.keys():
+                for field in tags:
                     wrong = tags.copy()
                     wrong[field] = "unknown"
                     self.assertEqual(len(checker.color_metadata_problems(wrong, profile)), 1)
                 self.assertEqual(len(checker.color_metadata_problems({}, profile)), 4)
 
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg tools")
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg tools"
+    )
     def test_real_h264_cli_distinguishes_tags_pixels_and_legacy_behavior(self):
         encoders = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True,
                                   text=True, check=True, timeout=10).stdout

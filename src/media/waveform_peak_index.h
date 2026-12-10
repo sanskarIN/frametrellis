@@ -31,8 +31,8 @@ public:
 
     /// @p peaks must be the same immutable sequence passed to the constructor.
     /// Returns 0 for an empty or reversed range; clamps both endpoints.
-    [[nodiscard]] std::uint8_t maximum(std::span<const std::uint8_t> peaks,
-                                       std::size_t begin, std::size_t end) const
+    [[nodiscard]] std::uint8_t maximum(std::span<const std::uint8_t> peaks, std::size_t begin,
+                                       std::size_t end) const
     {
         end = std::min(end, peaks.size());
         if (begin >= end) {

@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -10,9 +11,40 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 
 TOOL = Path(__file__).resolve().parents[2] / "tools" / "proxy_media.py"
+
+_SPEC = importlib.util.spec_from_file_location("proxy_media_identity", TOOL)
+assert _SPEC is not None and _SPEC.loader is not None
+_PROXY = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(_PROXY)
+
+
+class SourceIdentityTests(unittest.TestCase):
+    def test_reopens_unicode_path_instead_of_comparing_path_stat(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "मीडिया source.mov"
+            source.write_bytes(b"unchanged media")
+            with patch.object(Path, "stat", side_effect=AssertionError("incompatible path stat")):
+                reply = _PROXY.identity(source)
+            self.assertEqual(reply, {
+                "size": 15, "sha256": hashlib.sha256(b"unchanged media").hexdigest(),
+            })
+
+    def test_rejects_path_rebound_to_different_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            original = Path(temp) / "original.mov"
+            replacement = Path(temp) / "replacement.mov"
+            original.write_bytes(b"original")
+            replacement.write_bytes(b"replaced")
+            source = Mock()
+            source.open.side_effect = [original.open("rb"), replacement.open("rb")]
+            # Simulate a different inode looked up at the original path after hashing.
+            with self.assertRaisesRegex(_PROXY.ProxyError, "media changed while reading"):
+                _PROXY.identity(source)
+            self.assertEqual(source.open.call_count, 2)
 
 
 def ffmpeg(*args):

@@ -41,7 +41,11 @@ def identity(path):
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(block)
         after = os.fstat(stream.fileno())
-    bound = path.stat()
+        # Compare handles on every platform; path stat and handle stat can
+        # disagree for unchanged Windows files. Keep the first handle open
+        # while checking that the path still refers to the same file.
+        with path.open("rb") as binding:
+            bound = os.fstat(binding.fileno())
 
     def fields(stat):
         return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns

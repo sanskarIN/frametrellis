@@ -138,6 +138,19 @@ def require_v160_source_build_assets(release: ReleaseVersion) -> None:
         )
 
 
+V161_PREPARE_APPROVAL = "PREPARE-v1.6.1-WINDOWS-X64-SOURCE-BUILDS"
+
+
+def require_v161_source_build_assets(release: ReleaseVersion, approval: str) -> None:
+    """Check explicit version-specific Windows x64/source-build preparation only."""
+    if release.prerelease or release.tag != "v1.6.1":
+        raise ValueError("The five-file v1.6.1 preparation scope is valid only for stable v1.6.1.")
+    if approval != V161_PREPARE_APPROVAL:
+        raise ValueError(
+            "Explicit v1.6.1 Windows x64/source-build preparation approval is required."
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
@@ -180,6 +193,14 @@ def main() -> None:
         "--v160-source-build-assets", action="store_true",
         help="Explicit five-file Windows + Linux/macOS source-build scope for stable v1.6.0.",
     )
+    policies.add_argument(
+        "--v161-source-build-assets", action="store_true",
+        help="Explicit five-file Windows + Linux/macOS source-build preparation for v1.6.1 only.",
+    )
+    parser.add_argument(
+        "--v161-preparation-approval",
+        help="Exact owner preparation phrase; not permission to publish or attach assets.",
+    )
     args = parser.parse_args()
     try:
         release = resolve_release_version(args.tag, args.project_version)
@@ -197,6 +218,10 @@ def main() -> None:
             require_v154_source_build_assets(release)
         if args.v160_source_build_assets:
             require_v160_source_build_assets(release)
+        if args.v161_source_build_assets:
+            require_v161_source_build_assets(release, args.v161_preparation_approval or "")
+        elif args.v161_preparation_approval is not None:
+            raise ValueError("--v161-preparation-approval requires --v161-source-build-assets.")
     except ValueError as exc:
         parser.error(str(exc))
     print(f"tag={release.tag}")

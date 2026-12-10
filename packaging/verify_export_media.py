@@ -25,6 +25,101 @@ AUDIO_CODEC = "aac"
 VOLUME = re.compile(r"mean_volume:\s*(-?(?:inf|\d+(?:\.\d+)?))\s*dB", re.I)
 
 
+# Order is range, matrix, transfer and primaries, not just the matrix.
+COLOR_PROFILES = {
+    "bt709-limited": ("tv", "bt709", "bt709", "bt709"),
+    "bt709-full": ("pc", "bt709", "bt709", "bt709"),
+    "bt2020-pq-limited": ("tv", "bt2020nc", "smpte2084", "bt2020"),
+    "bt2020-hlg-limited": ("tv", "bt2020nc", "arib-std-b67", "bt2020"),
+}
+COLOR_FIELDS = ("color_range", "color_space", "color_transfer", "color_primaries")
+# Planar 8-bit BT.709 legal-range Y', Cb, Cr. Derived from ITU-R BT.709-6,
+# Tables 3–4: Y'=0.2126 R'+0.7152 G'+0.0722 B'; Y uses 16+219*Y',
+# Cb uses 128+224*(B'-Y')/1.8556, Cr uses 128+224*(R'-Y')/1.5748.
+# Row-major chart layout, with full-scale nonlinear primary inputs.
+CHART_CODES = (
+    ("black", (16, 128, 128)), ("white", (235, 128, 128)),
+    ("red", (63, 102, 240)), ("green", (173, 42, 26)),
+    ("blue", (32, 240, 118)), ("gray", (126, 128, 128)),
+)
+CHART_RADIUS = 8
+CHART_MAX_PIXELS = 8192 * 4320
+CHART_MAX_ALLOC = 64 * 1024 * 1024
+
+
+def color_metadata_problems(video: dict, expected_profile: str) -> list[str]:
+    """An unspecified field cannot prove an explicit color contract."""
+    if expected_profile not in COLOR_PROFILES:
+        return [f"unknown expected color profile: {expected_profile!r}"]
+    return [
+        f"{field}: got {video.get(field)!r}; expected {value!r} for {expected_profile}"
+        for field, value in zip(COLOR_FIELDS, COLOR_PROFILES[expected_profile], strict=True)
+        if video.get(field) != value
+    ]
+
+
+def chart_dimensions_supported(width: int, height: int) -> bool:
+    return (
+        width >= 96 and height >= 64 and width % 2 == 0 and height % 2 == 0
+        and width * height <= CHART_MAX_PIXELS
+    )
+
+
+def chart_problems(frame: bytes, width: int, height: int) -> list[str]:
+    """Compare exact mean absolute code errors at the centers of six patches.
+
+    Use native planes; an RGB or automatic range conversion could repair a
+    broken input and defeat the check. Excluding borders avoids chroma bleed.
+    """
+    if not chart_dimensions_supported(width, height):
+        return ["unsupported dimensions for 8-bit YUV420P calibration"]
+    luma_size = width * height
+    chroma_size = luma_size // 4
+    if len(frame) != luma_size + 2 * chroma_size:
+        return ["calibration decode did not return exactly one YUV420P frame"]
+    problems = []
+    planes = ((0, width, 1), (luma_size, width // 2, 2),
+              (luma_size + chroma_size, width // 2, 2))
+    for index, (name, codes) in enumerate(CHART_CODES):
+        x = ((2 * (index % 3) + 1) * width // 6) & ~1
+        y = ((2 * (index // 3) + 1) * height // 4) & ~1
+        for channel, expected, (offset, stride, scale) in zip(
+            ("Y", "Cb", "Cr"), codes, planes, strict=True
+        ):
+            radius = CHART_RADIUS // scale
+            left, top = x // scale - radius, y // scale - radius
+            size = 2 * radius
+            error = 0
+            for row in range(top, top + size):
+                pos = offset + row * stride + left
+                error += sum(abs(code - expected) for code in frame[pos:pos + size])
+            samples = size * size
+            if error > 4 * samples:
+                problems.append(
+                    f"calibration {name} {channel}: mean absolute error "
+                    f"{error / samples:.2f} codes (maximum 4; target {expected})"
+                )
+    return problems
+
+
+def verify_color_chart(media: Path, width: int, height: int, timeout: int) -> list[str]:
+    if not chart_dimensions_supported(width, height):
+        return ["unsupported dimensions for 8-bit YUV420P calibration"]
+    try:
+        result = subprocess.run([
+            "ffmpeg", "-hide_banner", "-nostdin", "-xerror", "-v", "error",
+            "-max_alloc", str(CHART_MAX_ALLOC), "-threads", "1", "-noautorotate",
+            "-i", str(media), "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1",
+            "-c:v", "rawvideo", "-threads", "1", "-pix_fmt", "+yuv420p", "-f", "rawvideo", "-",
+        ], capture_output=True, timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [f"cannot decode the calibration frame: {exc}"]
+    if result.returncode:
+        return [f"cannot decode calibration without conversion: "
+                f"{result.stderr.decode(errors='replace').strip()[-400:]}"]
+    return chart_problems(result.stdout, width, height)
+
+
 def parse_rate(value: object) -> Fraction | None:
     """Parse FFprobe rational FPS, including an absent/unknown 0/0 rate."""
     try:
@@ -35,7 +130,8 @@ def parse_rate(value: object) -> Fraction | None:
 
 
 def probe_problems(
-    info: object, expected_fps: Fraction, width: int, height: int, duration: float
+    info: object, expected_fps: Fraction, width: int, height: int, duration: float,
+    *, color_profile: str | None = None,
 ) -> list[str]:
     """Check exact streams/ratio, expected visual shape and final file duration."""
     if not isinstance(info, dict):
@@ -65,6 +161,8 @@ def probe_problems(
         rate = parse_rate(video.get("avg_frame_rate")) or parse_rate(video.get("r_frame_rate"))
         if rate != expected_fps:
             problems.append(f"video frame rate {rate}; expected {expected_fps}")
+        if color_profile is not None:
+            problems.extend(color_metadata_problems(video, color_profile))
     if len(audios) == 1:
         audio = audios[0]
         if audio.get("codec_name") != AUDIO_CODEC:
@@ -160,15 +258,20 @@ def verify(
     duration: float,
     min_mean_dbfs: float,
     decode_timeout_seconds: int = 60,
+    *, color_profile: str | None = None,
+    bt709_chart: bool = False,
 ) -> list[str]:
     problems: list[str] = []
+    if bt709_chart and color_profile != "bt709-limited":
+        return ["the calibration chart requires an explicit bt709-limited color profile"]
     if not media.is_file() or media.stat().st_size < 1024:
         return ["rendered media is missing or too small"]
+    color_entries = "," + ",".join(COLOR_FIELDS) if color_profile else ""
     probe = run_command([
         "ffprobe", "-v", "error", "-count_frames", "-i", str(media),
         "-show_entries",
         "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,"
-        "sample_rate,channels,duration,nb_read_frames:format=format_name,duration",
+        f"sample_rate,channels,duration,nb_read_frames{color_entries}:format=format_name,duration",
         "-of", "json",
     ], timeout=decode_timeout_seconds)
     if probe.returncode:
@@ -177,7 +280,7 @@ def verify(
         info = json.loads(probe.stdout)
     except json.JSONDecodeError as exc:
         return [f"FFprobe returned malformed JSON: {exc}"]
-    problems.extend(probe_problems(info, fps, width, height, duration))
+    problems.extend(probe_problems(info, fps, width, height, duration, color_profile=color_profile))
     if problems:
         return problems
     decoded = decoded_video_frame_count(info)
@@ -218,6 +321,8 @@ def verify(
                 f"decoded AAC is silent or too quiet: mean {volume} dBFS"
                 f" (minimum {min_mean_dbfs} dBFS)"
             )
+    if bt709_chart:
+        problems.extend(verify_color_chart(media, width, height, decode_timeout_seconds))
     return problems
 
 
@@ -236,7 +341,18 @@ def main() -> int:
             "(60 for CI; up to 7200 for long physical exports)"
         ),
     )
+    parser.add_argument("--color-profile", choices=COLOR_PROFILES,
+                        help="require explicit matching FFprobe color tags")
+    parser.add_argument("--bt709-chart", action="store_true",
+                        help="also verify decoded first-frame calibration patch levels")
     args = parser.parse_args()
+    if args.bt709_chart and (
+        args.color_profile != "bt709-limited"
+        or not chart_dimensions_supported(args.width, args.height)
+    ):
+        parser.error(
+            "--bt709-chart requires --color-profile bt709-limited and supported dimensions"
+        )
     fps = parse_rate(args.fps)
     if fps is None or args.width <= 0 or args.height <= 0 or (
         not math.isfinite(args.duration) or args.duration <= 0
@@ -247,7 +363,8 @@ def main() -> int:
     try:
         problems = verify(
             args.media, fps, args.width, args.height, args.duration, args.min_mean_dbfs,
-            args.decode_timeout_seconds,
+            args.decode_timeout_seconds, color_profile=args.color_profile,
+            bt709_chart=args.bt709_chart,
         )
     except RuntimeError as exc:
         problems = [str(exc)]
@@ -259,6 +376,9 @@ def main() -> int:
         f"PASS: independent FFprobe/FFmpeg video and non-silent AAC decode: "
         f"{args.width}x{args.height} @ {fps} FPS"
     )
+    if args.color_profile:
+        mode = " and decoded calibration patch levels" if args.bt709_chart else ""
+        print(f"PASS: {args.color_profile} color tags{mode}")
     return 0
 
 

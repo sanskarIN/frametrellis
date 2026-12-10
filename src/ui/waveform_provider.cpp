@@ -66,8 +66,8 @@ public:
     {
         if (m_request) {
             if (const auto data = m_service->waveform(m_request->assetId)) {
-                m_image = media::renderWaveform(*data, m_request->startSeconds, m_request->seconds,
-                                                m_size, m_request->color, m_request->gain);
+                m_image = data->render(m_request->startSeconds, m_request->seconds, m_size,
+                                       m_request->color, m_request->gain);
             }
         }
         emit finished();
@@ -105,7 +105,7 @@ void WaveformService::shutdown()
     m_ready.notify_all();
 }
 
-std::shared_ptr<const media::WaveformData> WaveformService::waveform(const QString& assetId)
+std::shared_ptr<const media::PreparedWaveform> WaveformService::waveform(const QString& assetId)
 {
     const std::optional<ThumbnailRegistry::Entry> entry = m_registry->find(assetId);
     if (!entry || !entry->info.hasAudio || m_stopping) {
@@ -135,15 +135,15 @@ std::shared_ptr<const media::WaveformData> WaveformService::waveform(const QStri
         }
     }
 
-    std::shared_ptr<const media::WaveformData> data;
+    std::shared_ptr<const media::PreparedWaveform> data;
     if (std::optional<media::WaveformData> cached = m_cache->load(key)) {
-        data = std::make_shared<const media::WaveformData>(std::move(*cached));
+        data = std::make_shared<const media::PreparedWaveform>(std::move(*cached));
     } else if (compute) {
         Result<media::WaveformData> computed = media::computeWaveform(
             entry->filePath, entry->info, media::kDefaultWaveformBinsPerSecond, &m_stopping);
         if (computed) {
             (void)m_cache->store(key, *computed);
-            data = std::make_shared<const media::WaveformData>(std::move(computed).value());
+            data = std::make_shared<const media::PreparedWaveform>(std::move(computed).value());
         } else {
             qCInfo(lcMedia) << "No waveform for" << entry->filePath << computed.error().toString();
         }

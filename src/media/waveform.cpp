@@ -152,8 +152,10 @@ Result<WaveformData> computeWaveform(const QString& filePath, const MediaInfo& i
     return data;
 }
 
-QImage renderWaveform(const WaveformData& data, double startSeconds, double seconds, QSize size,
-                      const QColor& color, double gain)
+namespace {
+
+QImage renderWaveformImpl(const WaveformData& data, double startSeconds, double seconds, QSize size,
+                          const QColor& color, double gain, const detail::WaveformPeakIndex* index)
 {
     // Apply the same bounds as the QML provider before allocating an image.
     // Public C++ callers must not bypass the UI's memory limit.
@@ -196,14 +198,37 @@ QImage renderWaveform(const WaveformData& data, double startSeconds, double seco
         const auto begin = static_cast<std::size_t>(std::max(0.0, std::floor(from)));
         const auto end = static_cast<std::size_t>(std::min(count, std::ceil(to)));
         std::uint8_t peak = 0;
-        for (std::size_t i = begin; i < end; ++i) {
-            peak = std::max(peak, data.peaks[i]);
+        if (index) {
+            peak = index->maximum(data.peaks, begin, end);
+        } else {
+            for (std::size_t i = begin; i < end; ++i) {
+                peak = std::max(peak, data.peaks[i]);
+            }
         }
         const double level = std::min(1.0, peak / 255.0 * std::max(0.0, gain));
         const double extent = std::max(0.5, level * half);
         painter.fillRect(QRectF(x, half - extent, 1.0, extent * 2.0), color);
     }
     return image;
+}
+
+} // namespace
+
+QImage renderWaveform(const WaveformData& data, double startSeconds, double seconds, QSize size,
+                      const QColor& color, double gain)
+{
+    return renderWaveformImpl(data, startSeconds, seconds, size, color, gain, nullptr);
+}
+
+PreparedWaveform::PreparedWaveform(WaveformData data)
+    : m_data(std::move(data))
+    , m_index(m_data.peaks)
+{}
+
+QImage PreparedWaveform::render(double startSeconds, double seconds, QSize size,
+                                const QColor& color, double gain) const
+{
+    return renderWaveformImpl(m_data, startSeconds, seconds, size, color, gain, &m_index);
 }
 
 WaveformCache::WaveformCache(QString directory)

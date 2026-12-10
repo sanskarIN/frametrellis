@@ -25,7 +25,7 @@ public:
 
     /// Blocks until the waveform of @p assetId is available; returns nullptr if the asset is
     /// unknown, has no sound, cannot be decoded or the service is shutting down.
-    std::shared_ptr<const media::WaveformData> waveform(const QString& assetId);
+    std::shared_ptr<const media::PreparedWaveform> waveform(const QString& assetId);
 
     /// Makes running and future computations stop early (used when the application quits).
     void shutdown();
@@ -34,7 +34,7 @@ private:
     struct Slot
     {
         bool done = false;
-        std::shared_ptr<const media::WaveformData> data;
+        std::shared_ptr<const media::PreparedWaveform> data;
     };
 
     std::shared_ptr<ThumbnailRegistry> m_registry;

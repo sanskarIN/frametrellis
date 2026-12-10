@@ -175,16 +175,21 @@ private slots:
         QObject* welcome = m_window->findChild<QObject*>(QStringLiteral("welcome"));
         QVERIFY(welcome);
         QVERIFY(welcome->property("visible").toBool());
-        // On a clean installation the first-run guide takes priority over
-        // the update screen; closing it acknowledges the bundled highlights.
-        QVERIFY(m_app->whatsNewPending());
+        // Only the featured 1.6.0 release auto-prompts. Patch releases
+        // still show the first-run guide but must not mark 1.6.0 as seen.
+        const QString highlightsVersion = QStringLiteral("1.6.0");
+        const bool featuredRelease = m_app->version() == highlightsVersion;
+        const bool pendingBeforeDismiss = m_app->whatsNewPending();
         screenshot(QStringLiteral("01-welcome"));
         QTest::keyClick(m_window, Qt::Key_Escape);
         QVERIFY(QTest::qWaitFor([&] { return !welcome->property("visible").toBool(); }, 2000));
         QVERIFY(!m_app->firstRun());
         QTRY_VERIFY(!m_app->whatsNewPending());
+        // Check the version-dependent state after dismissing the modal so
+        // that a failed expectation does not block the rest of this suite.
+        QCOMPARE(pendingBeforeDismiss, featuredRelease);
         QCOMPARE(QSettings().value(QStringLiteral("app/whatsNewSeenVersion")).toString(),
-                 QStringLiteral("1.6.0"));
+                 featuredRelease ? highlightsVersion : QString());
         screenshot(QStringLiteral("02-empty-workspace"));
     }
 
@@ -572,6 +577,7 @@ private slots:
 
     void escapeClearsSelectionWithoutDeletingOrUndo()
     {
+        QVERIFY2(!track(0).clips.empty(), "Expected a video clip from the media-bin append test");
         const Id clipId = track(0).clips.front().id;
         const Project unchanged = m_app->project()->project();
         const QString history = m_app->project()->undoText();

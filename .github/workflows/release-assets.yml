@@ -19,8 +19,9 @@ concurrency:
 jobs:
   attach:
     name: Verify and attach release assets
-    # v1.5.0 through v1.5.4, plus v1.6.0, have separate owner-gated uploaders.
-    if: ${{ !github.event.release.prerelease && !github.event.release.draft && github.event.release.tag_name != 'v1.5.0' && github.event.release.tag_name != 'v1.5.1' && github.event.release.tag_name != 'v1.5.2' && github.event.release.tag_name != 'v1.5.3' && github.event.release.tag_name != 'v1.5.4' && github.event.release.tag_name != 'v1.6.0' }}
+    # v1.5.0 through v1.5.4 and v1.6.0 have separate owner-gated uploaders.
+    # v1.6.1 preparation is offline; there is deliberately no automatic uploader.
+    if: ${{ !github.event.release.prerelease && !github.event.release.draft && github.event.release.tag_name != 'v1.5.0' && github.event.release.tag_name != 'v1.5.1' && github.event.release.tag_name != 'v1.5.2' && github.event.release.tag_name != 'v1.5.3' && github.event.release.tag_name != 'v1.5.4' && github.event.release.tag_name != 'v1.6.0' && github.event.release.tag_name != 'v1.6.1' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:

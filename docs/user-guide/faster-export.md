@@ -131,3 +131,26 @@ shorter side. Oversized or negative requests are rejected before scaling.
 
 Quick export is not stream copy or GPU acceleration. Output is still
 MP4/H.264 with AAC (or no audio).
+
+## Verify a delivery file
+
+For a short test export that is supposed to contain audible audio, you can
+check the delivery file independently of the editor. From the FrameTrellis
+source checkout, with Python 3, FFmpeg and FFprobe on PATH, run:
+
+```sh
+python3 packaging/verify_export_media.py "rendered.mp4" --width 640 --height 360 --fps 25 --duration 2
+```
+
+On Windows, use `py -3` in place of `python3` if needed. Replace all four
+values with the **expected export** dimensions, FPS and duration in seconds,
+not the project defaults. For fractional rates, use the exact rate such as
+`--fps 24000/1001`. For a selected-range export, use the expected duration of
+that range. The default decode timeout is 60 seconds per operation; for
+longer exports, set `--decode-timeout-seconds` explicitly (10 to 7200 seconds).
+
+The check measures and decodes the saved MP4 and expects H.264 video and
+non-silent AAC. It is not suitable for intentionally silent or video-only
+exports. Passing is not a substitute for checking the edit, audio sync, or
+picture quality in playback. For a synthetic color fixture, see the separate
+[export color calibration guide](../export-color-calibration.md).

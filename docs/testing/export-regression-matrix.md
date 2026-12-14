@@ -116,8 +116,13 @@ along with output-missing/empty/nonempty classifications.
 The Windows package-build CI also uses
 `packaging/make_export_stress_fixture.py` to extend **only** its disposable
 FrameTrellis self-test project into approximately one minute of back-to-back
-picture, overlay and audio clips. The original self-test source media are
-unchanged and no private material is accessed. A fresh rendering subprocess
+picture, overlay and audio clips. When the source self-test has its generated
+burn-in subtitle, its cue is repeated at the same offset in each clip period
+(including the last), so the long sequence keeps exercising the subtitle
+compositor. The original self-test package still verifies actual subtitle
+pixels in its short export; the long verifier does not inspect caption pixels.
+The original self-test source media are unchanged and no private material is
+accessed. A fresh rendering subprocess
 exports that multi-track sequence at 30000/1001 FPS. Independent FFprobe/FFmpeg
 checks exact rational FPS, MP4 video/AAC stream presence, complete picture
 decode, non-silent sound and duration with a tightened **2%** tolerance

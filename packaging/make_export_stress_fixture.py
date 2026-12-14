@@ -3,7 +3,8 @@
 
 Do not use personal media or arbitrary projects. Repeat the existing short
 synthetic clips on their original video/image/audio tracks without extending
-source In/Out points; render via the normal FrameTrellis CLI afterward.
+source In/Out points. Repeat the generated caption where present so the
+long export still exercises subtitle rendering. Render via the normal CLI.
 Print exact expected duration in seconds for independent FFprobe verification.
 """
 from __future__ import annotations
@@ -56,6 +57,25 @@ def stretch(document: object, repeats: int) -> tuple[dict, Fraction]:
     if len(lengths) != 1:
         raise ValueError("Synthetic picture/audio clips must share a single duration")
     frames = lengths.pop()
+    period_ms = int(Fraction(frames * 1000, 1) / rate)
+    # Older generated projects did not include subtitles. Current self-tests
+    # contain one cue; reject unrelated subtitle edits rather than copying
+    # overlapping cues into the next period or claiming a caption stress test
+    # with disabled burn-in.
+    subtitles = project.get("subtitles")
+    if "subtitles" in project:
+        if not isinstance(subtitles, dict) or subtitles.get("burnIn") is not True:
+            raise ValueError("Expected the generated self-test subtitle with burn-in enabled")
+        cues = subtitles.get("cues")
+        if not isinstance(cues, list) or len(cues) != 1 or not isinstance(cues[0], dict):
+            raise ValueError("Expected one generated self-test subtitle cue")
+        cue = cues[0]
+        start, end = cue.get("startMs"), cue.get("endMs")
+        if type(start) is not int or type(end) is not int or not 0 <= start < end <= period_ms:
+            raise ValueError("Generated subtitle must fit entirely within the source clip period")
+        if cue.get("id") != "self-test-subtitle" or cue.get("text") != "FrameTrellis subtitles":
+            raise ValueError("Expected the generated self-test subtitle content")
+
     result = copy.deepcopy(document)
     project_copy = result["project"]
     project_copy["name"] = "FrameTrellis generated export stress test"
@@ -69,6 +89,17 @@ def stretch(document: object, repeats: int) -> tuple[dict, Fraction]:
             clone["id"] = uuid.uuid4().hex
             clone["start"] = frames * index
             clips.append(clone)
+    if subtitles is not None:
+        cues = project_copy["subtitles"]["cues"]
+        template = cues[0]
+        for index in range(1, repeats):
+            offset = index * period_ms
+            cues.append({
+                **template,
+                "id": f"self-test-subtitle-{index}",
+                "startMs": template["startMs"] + offset,
+                "endMs": template["endMs"] + offset,
+            })
     return result, Fraction(frames * repeats, 1) / rate
 
 

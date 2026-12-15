@@ -7,6 +7,11 @@ on:
     tags-ignore: ["**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      edited_sequence_pair:
+        description: Compare baseline and candidate preview on the same Linux runner
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -98,6 +103,40 @@ jobs:
         env:
           FT_SCREENSHOT_DIR: ${{ runner.temp }}/frametrellis-screenshots
         run: ctest --preset linux-debug
+
+
+      - name: Prepare exact v1.6.1 baseline with the same measurement test
+        if: github.event_name == 'workflow_dispatch' && inputs.edited_sequence_pair
+        env:
+          BASE_SHA: 68f84105137b3fd8088fc41d2fc6052c7dc52b82
+          CANDIDATE_PARENT: 00b67f273d67598d782507048133f12e56eea924
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git fetch --no-tags --depth=1 origin "$CANDIDATE_PARENT"
+          baseline="$RUNNER_TEMP/edited-sequence-baseline"
+          git worktree add --detach "$baseline" "$BASE_SHA"
+          git diff "$CANDIDATE_PARENT" HEAD -- tests/gui/tst_gui.cpp > "$RUNNER_TEMP/edited-sequence-test.patch"
+          git -C "$baseline" apply --check "$RUNNER_TEMP/edited-sequence-test.patch"
+          git -C "$baseline" apply "$RUNNER_TEMP/edited-sequence-test.patch"
+          cd "$baseline"
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git diff --name-only)" = tests/gui/tst_gui.cpp
+          cmake --preset linux-debug -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$HOME/mlt"
+          cmake --build --preset linux-debug --target tst_gui --parallel 3
+
+      - name: Measure same-runner edited sequence seeks in both run orders
+        if: github.event_name == 'workflow_dispatch' && inputs.edited_sequence_pair
+        run: bash scripts/replay-edited-sequence.sh "$RUNNER_TEMP/edited-sequence-baseline/build/linux-debug" build/linux-debug
+
+      - name: Upload exact paired preview timing evidence
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.edited_sequence_pair
+        uses: actions/upload-artifact@v6
+        with:
+          name: paired-edited-sequence-preview
+          path: ${{ runner.temp }}/edited-sequence-pair/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Reject GUI screenshot success when required MLT plugins are absent
         env:

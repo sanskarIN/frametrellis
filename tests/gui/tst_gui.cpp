@@ -18,6 +18,7 @@
 #include "ui/title_image.h"
 
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
@@ -5389,6 +5390,11 @@ private slots:
             }
         }
         QCOMPARE(samples.size(), 32);
+        QFile sourceFile(source);
+        QVERIFY(sourceFile.open(QIODevice::ReadOnly));
+        QCryptographicHash sourceHash(QCryptographicHash::Sha256);
+        QVERIFY(sourceHash.addData(&sourceFile));
+        sourceFile.close();
         QJsonArray rawTimings;
         for (qint64 sample : std::as_const(samples)) {
             rawTimings.append(static_cast<double>(sample));
@@ -5396,11 +5402,13 @@ private slots:
         std::sort(samples.begin(), samples.end());
         const double medianMs = (samples[15] + samples[16]) / 2'000'000.0;
         const double p95Ms = samples[30] / 1'000'000.0; // nearest-rank p95 for n=32
-        const QJsonObject timing{{QStringLiteral("sourceWidth"), 1920},
-                                 {QStringLiteral("sourceHeight"), 1080},
-                                 {QStringLiteral("sampleNanoseconds"), rawTimings},
-                                 {QStringLiteral("medianMs"), medianMs},
-                                 {QStringLiteral("p95Ms"), p95Ms}};
+        const QJsonObject timing{
+            {QStringLiteral("sourceWidth"), 1920},
+            {QStringLiteral("sourceHeight"), 1080},
+            {QStringLiteral("sourceSha256"), QString::fromLatin1(sourceHash.result().toHex())},
+            {QStringLiteral("sampleNanoseconds"), rawTimings},
+            {QStringLiteral("medianMs"), medianMs},
+            {QStringLiteral("p95Ms"), p95Ms}};
         qInfo().noquote() << "FT_EDITED_PROJECT_SEEK"
                           << QJsonDocument(timing).toJson(QJsonDocument::Compact);
 

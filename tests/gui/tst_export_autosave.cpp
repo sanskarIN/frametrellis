@@ -125,11 +125,13 @@ private slots:
         QVERIFY(!QFileInfo::exists(output));
         QCOMPARE(exporter.validate(options), QString());
 
+        bool attempted = false;
         bool created = false;
         const auto racingWriter =
             connect(&exporter, &ui::ExportController::stateChanged, &exporter, [&] {
                 // Starting is emitted after editor validation but before launching the helper.
-                if (exporter.state() == QLatin1String("starting")) {
+                if (!attempted && exporter.state() == QLatin1String("starting")) {
+                    attempted = true;
                     QFile file(output);
                     created = file.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
                               file.write(existing) == existing.size() && file.flush();

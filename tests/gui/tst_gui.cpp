@@ -18,7 +18,9 @@
 #include "ui/title_image.h"
 
 #include <QClipboard>
+#include <QDebug>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -5304,6 +5306,145 @@ private slots:
         QCOMPARE(m_app->project()->project().timeline().clip(clipId)->start, FrameCount{100});
         QVERIFY(m_app->timeline()->deleteSelection(false));
         QVERIFY(m_app->timeline()->removeTrack(trackId));
+    }
+
+    void editedProjectPreviewAndRangedExport()
+    {
+        // Exercise the same project through the GUI-facing controllers. A separate fixture
+        // keeps this workflow independent of the demo media and previous GUI test slots.
+        QTemporaryDir fixture(m_dir.filePath(QStringLiteral("edited-sequence-XXXXXX")));
+        fixture.setAutoRemove(false); // the parent cleans up after MLT shuts down
+        QVERIFY(fixture.isValid());
+        VideoSpec spec;
+        spec.fps = 30;
+        spec.size = QSize(1920, 1080);
+        spec.segmentColors = {Qt::red, Qt::green, Qt::blue, Qt::yellow};
+        const QString source = makeVideo(fixture.path(), QStringLiteral("source.mp4"), spec);
+        QVERIFY2(!source.isEmpty(), "could not generate the 1080p edit fixture");
+        auto* project = m_app->project();
+        auto* timeline = m_app->timeline();
+        auto* playback = m_app->playback();
+        auto* exporter = m_app->exporter();
+        QVERIFY(project->newProject(-1, QStringLiteral("Edited sequence")));
+        const FrameRate sequenceRate = FrameRate::integer(30);
+        QVERIFY(project->project().settings().frameRate == sequenceRate);
+
+        QSignalSpy imported(m_app->media(), &ui::MediaController::imported);
+        m_app->media()->importFiles({QUrl::fromLocalFile(source)});
+        QVERIFY(!imported.isEmpty() || imported.wait(20'000));
+        QCOMPARE(project->project().media().size(), 1);
+        const Id trackId = track(0).id;
+        const Id assetId = project->project().media().front().id;
+        QVERIFY(timeline->dropAsset(assetId, trackId, 0));
+        QCOMPARE(track(0).clips.size(), 1);
+        const Id original = track(0).clips.front().id;
+
+        timeline->select(original, false);
+        playback->seek(30);
+        QVERIFY(timeline->trimSelectionToPlayhead(false));
+        playback->seek(90);
+        QVERIFY(timeline->trimSelectionToPlayhead(true));
+        playback->seek(60);
+        QVERIFY(timeline->splitAtPlayhead());
+        QCOMPARE(track(0).clips.size(), 2);
+        for (size_t i = 0; i < 2; ++i) {
+            const auto& clip = track(0).clips[i];
+            const FrameCount start = i == 0 ? 30 : 60;
+            QCOMPARE(clip.start, start);
+            QCOMPARE(clip.sourceIn, start);
+            QCOMPARE(clip.duration, FrameCount{30});
+        }
+
+        const QString projectFile = fixture.filePath(QStringLiteral("edited.ftproj"));
+        const Timeline edited = project->project().timeline();
+        QVERIFY(project->saveAs(projectFile));
+        QVERIFY(project->newProject(-1, QStringLiteral("Empty")));
+        QVERIFY(project->openProject(projectFile));
+        QCOMPARE(project->project().timeline(), edited);
+        QVERIFY(!project->isModified());
+
+        playback->setPreviewSize(960, 540);
+        QSignalSpy preview(playback, &ui::PlaybackController::frameReady);
+        // Switch between visibly distinct source spans. A stale image cannot satisfy the
+        // next seek. Time only request-to-frame delivery, not pixel validation or presentation.
+        QList<qint64> samples;
+        const QList<FrameCount> targets{35, 65, 41, 72, 47, 79, 55, 85};
+        for (int round = 0; round < 5; ++round) {
+            for (qsizetype i = 0; i < targets.size(); ++i) {
+                preview.clear();
+                QElapsedTimer timer;
+                timer.start();
+                playback->seek(static_cast<double>(targets[i]));
+                QVERIFY2(!preview.isEmpty() || preview.wait(5000), "preview seek timed out");
+                const qint64 nanoseconds = timer.nsecsElapsed();
+                QCOMPARE(playback->positionFrames(), targets[i]);
+                const QImage& frame = playback->currentFrame();
+                QVERIFY(!frame.isNull());
+                const QColor actual = frame.pixelColor(frame.width() / 2, frame.height() / 2);
+                const QColor expected = i % 2 == 0 ? Qt::green : Qt::blue;
+                QVERIFY2(isCloseTo(actual, expected, 30), "preview showed the wrong source span");
+                if (round > 0) {
+                    samples.append(nanoseconds);
+                }
+            }
+        }
+        QCOMPARE(samples.size(), 32);
+        QJsonArray rawTimings;
+        for (qint64 sample : std::as_const(samples)) {
+            rawTimings.append(static_cast<double>(sample));
+        }
+        std::sort(samples.begin(), samples.end());
+        const double medianMs = (samples[15] + samples[16]) / 2'000'000.0;
+        const double p95Ms = samples[30] / 1'000'000.0; // nearest-rank p95 for n=32
+        const QJsonObject timing{{QStringLiteral("sourceWidth"), 1920},
+                                 {QStringLiteral("sourceHeight"), 1080},
+                                 {QStringLiteral("sampleNanoseconds"), rawTimings},
+                                 {QStringLiteral("medianMs"), medianMs},
+                                 {QStringLiteral("p95Ms"), p95Ms}};
+        qInfo().noquote() << "FT_EDITED_PROJECT_SEEK"
+                          << QJsonDocument(timing).toJson(QJsonDocument::Compact);
+
+        const QString output = fixture.filePath(QStringLiteral("range.mp4"));
+        const QVariantMap settings{{QStringLiteral("presetId"), QStringLiteral("draft")},
+                                   {QStringLiteral("outputPath"), output},
+                                   {QStringLiteral("speedPreset"), QStringLiteral("ultrafast")},
+                                   {QStringLiteral("frameRate"), QStringLiteral("25")},
+                                   {QStringLiteral("includeAudio"), true},
+                                   {QStringLiteral("customWidth"), QStringLiteral("640")},
+                                   {QStringLiteral("rangeStartFrame"), 30},
+                                   {QStringLiteral("rangeEndFrame"), 90}};
+        QCOMPARE(exporter->validate(settings), QString());
+        QSignalSpy finished(exporter, &ui::ExportController::finished);
+        QVERIFY(exporter->start(settings));
+        QVERIFY(!finished.isEmpty() || finished.wait(60'000));
+        QCOMPARE(finished.size(), 1);
+        QVERIFY2(finished.front().at(0).toBool(), qPrintable(finished.front().at(1).toString()));
+        QCOMPARE(project->project().timeline(), edited);
+        QVERIFY(!project->isModified());
+
+        const auto info = media::probeMedia(output);
+        QVERIFY(info);
+        QVERIFY(info->hasVideo);
+        QVERIFY(info->hasAudio);
+        QCOMPARE(info->width, 640);
+        QCOMPARE(info->height, 360);
+        const FrameRate outputRate = FrameRate::integer(25);
+        const auto exportedAsset = media::createAsset(output);
+        QVERIFY(exportedAsset);
+        const auto frames = exportedAsset->lengthInFrames(outputRate);
+        QVERIFY(frames.has_value());
+        QCOMPARE(*frames, FrameCount{50});
+        // Inspect both sides of the split as well as the first and last rendered frames.
+        for (FrameCount frame : {0, 24, 25, 49}) {
+            const auto decoded =
+                media::renderSourceFrame(output, *info, QSize(160, 90), frame, outputRate);
+            QVERIFY(decoded);
+            const QColor expected = frame < 25 ? Qt::green : Qt::blue;
+            QVERIFY(isCloseTo(averageColor(*decoded), expected, 30));
+        }
+        // Release the fixture before deletion so Windows does not retain open media handles.
+        QVERIFY(project->newProject(-1, QStringLiteral("After edited sequence")));
+        playback->syncNow();
     }
 
     void cleanupTestCase()

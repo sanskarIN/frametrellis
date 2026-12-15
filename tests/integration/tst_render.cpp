@@ -1096,6 +1096,46 @@ private slots:
         }
     }
 
+    void singleOutputFrameKeepsSoundAndCorrectPicture()
+    {
+        const Project original = project(40);
+        const std::atomic<bool> cancel{false};
+        for (const QString& fps : {QStringLiteral("match"), QStringLiteral("24000/1001")}) {
+            const FrameRate target = fps == QStringLiteral("match")
+                                         ? FrameRate::integer(25)
+                                         : *FrameRate::create(24000, 1001);
+            for (const FrameCount start : {FrameCount{0}, FrameCount{39}}) {
+                ExportSettings settings;
+                settings.outputPath = m_dir.filePath(
+                    QStringLiteral("one-frame-%1-%2.mp4").arg(target.numerator()).arg(start));
+                settings.frameRate = fps;
+                settings.rangeStartFrame = start;
+                settings.rangeEndFrame = start + 1;
+                settings.speedPreset = QStringLiteral("ultrafast");
+                const auto bounds =
+                    resolveExportFrameBounds(settings, 40, original.settings().frameRate, target);
+                QVERIFY(bounds);
+                QCOMPARE(bounds->outputLength(), FrameCount{1});
+
+                const Status rendered = RenderRunner(original, settings).run(cancel);
+                QVERIFY2(rendered, qPrintable(rendered ? QString() : rendered.error().toString()));
+                auto profile = engine::createProfile(160, 90, target);
+                const QByteArray resource =
+                    QByteArrayLiteral("avformat:") + settings.outputPath.toUtf8();
+                Mlt::Producer output(*profile, resource.constData());
+                QVERIFY(output.is_valid());
+                std::unique_ptr<Mlt::Frame> frame(output.get_frame());
+                QVERIFY(frame);
+                const int peak =
+                    peakLevel(engine::frameToAudio(*frame, target.toDouble(), 48000, 2, 0).samples);
+                QVERIFY2(peak > 2000, qPrintable(QStringLiteral("decoded audio peak %1").arg(peak)));
+                const QColor expected = start == 0 ? Qt::green : Qt::blue;
+                QVERIFY(isCloseTo(averageColor(frameOf(settings.outputPath, 0, target)), expected));
+                QVERIFY(partFiles().isEmpty());
+            }
+        }
+    }
+
     void helperExportsOnlyRequestedTimelineRange()
     {
         const Project original = project(50);

@@ -194,6 +194,7 @@ Status RenderRunner::run(const std::atomic<bool>& cancelRequested, const Started
     std::unique_ptr<Mlt::Chain> frameRateChain;
     std::unique_ptr<Mlt::Link> frameRateLink;
     std::unique_ptr<Mlt::Playlist> rangePlaylist;
+    std::unique_ptr<Mlt::Producer> singleFrameCut;
     Mlt::Profile* encodingProfile = projectProfile.get();
     Mlt::Producer* encodingProducer = tractor.get();
     if (exportRate != projectSettings.frameRate) {
@@ -231,7 +232,17 @@ Status RenderRunner::run(const std::atomic<bool>& cancelRequested, const Started
     // preserving the correct MLT source timestamps and keeping audio/video PTS
     // local to the exported segment. Do NOT trim the underlying tractor or
     // timeremap chain: that would reinterpret absolute positions on a seek.
-    if (bounds->outputStart != 0 || bounds->outputEnd != *fullOutputTotal) {
+    if (total == 1 && *fullOutputTotal > 1) {
+        // MLT's playlist treats a one-frame clip as a freeze frame and forces test audio
+        // (silence). A direct cut retains the source audio and still pauses at range EOF.
+        const auto position = static_cast<int>(bounds->outputStart);
+        singleFrameCut.reset(encodingProducer->cut(position, position));
+        if (!singleFrameCut || !singleFrameCut->is_valid()) {
+            return makeError(ErrorCode::Engine,
+                             QStringLiteral("Could not prepare the selected export range."));
+        }
+        encodingProducer = singleFrameCut.get();
+    } else if (bounds->outputStart != 0 || bounds->outputEnd != *fullOutputTotal) {
         rangePlaylist = std::make_unique<Mlt::Playlist>(*encodingProfile);
         if (!rangePlaylist->is_valid() ||
             rangePlaylist->append(*encodingProducer, static_cast<int>(bounds->outputStart),

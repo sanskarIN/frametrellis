@@ -518,14 +518,27 @@ void ExportController::finishBatch(RenderJob::State state, const QString& explic
 
 bool ExportController::start(const QVariantMap& settings)
 {
+    return startSingle(settings, false);
+}
+
+bool ExportController::startReplacing(const QVariantMap& confirmedSettings)
+{
+    return startSingle(confirmedSettings, true);
+}
+
+bool ExportController::startSingle(const QVariantMap& settings, bool replaceExisting)
+{
     if (busy()) {
         return false;
     }
-    const auto parsed = toSettings(settings);
+    auto parsed = toSettings(settings);
     if (!parsed) {
         emit finished(false, parsed.error().message);
         return false;
     }
+    // Use the helper's atomic no-replace publication unless the user explicitly
+    // confirmed replacement. A preflight existence check alone cannot do this.
+    parsed->protectExistingOutput = !replaceExisting;
     if (const Status valid =
             rendering::validateExport(*parsed, m_project->project(), m_project->filePath());
         !valid) {

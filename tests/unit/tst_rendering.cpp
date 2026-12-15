@@ -9,12 +9,15 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <algorithm>
+#include <array>
 #include <limits>
+#include <thread>
 #include <utility>
 
 using namespace ft;
@@ -247,8 +250,7 @@ private slots:
         QCOMPARE(existing.readAll(), QByteArray("finished-new"));
         existing.close();
 
-        // Ordinary single-item exports retain their deliberately different
-        // overwrite-after-success policy.
+        // An explicitly confirmed overwrite still replaces a complete output.
         QFile replacement(from);
         QVERIFY(replacement.open(QIODevice::WriteOnly));
         QCOMPARE(replacement.write("single"), qint64{6});
@@ -279,6 +281,48 @@ private slots:
         QVERIFY(!reserveRenderedFile(QStringLiteral("relative.part.mp4")));
         QVERIFY(!reserveRenderedFile(m_dir.path()));
         QVERIFY(!reserveRenderedFile(m_dir.filePath(QStringLiteral("absent/sub.part.mp4"))));
+    }
+
+    void concurrentNoReplaceExportsPublishExactlyOneCompleteFile()
+    {
+        const QString destination = m_dir.filePath(QStringLiteral("concurrent-\u03b2.mp4"));
+        const std::array partials{m_dir.filePath(QStringLiteral("concurrent-a.part.mp4")),
+                                  m_dir.filePath(QStringLiteral("concurrent-b.part.mp4"))};
+        const std::array payloads{QByteArray("first complete MP4"),
+                                  QByteArray("second complete MP4")};
+        for (size_t i = 0; i < partials.size(); ++i) {
+            QVERIFY(reserveRenderedFile(partials[i]));
+            QFile file(partials[i]);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(payloads[i]), payloads[i].size());
+        }
+
+        QSemaphore ready;
+        QSemaphore go;
+        std::array<Status, 2> results;
+        const auto publish = [&](size_t index) {
+            ready.release();
+            go.acquire();
+            results[index] = publishRenderedFile(partials[index], destination, false);
+        };
+        std::thread first(publish, size_t{0});
+        std::thread second(publish, size_t{1});
+        ready.acquire(2);
+        go.release(2);
+        first.join();
+        second.join();
+
+        QVERIFY(results[0].ok() != results[1].ok());
+        const size_t winner = results[0] ? 0 : 1;
+        const size_t loser = 1 - winner;
+        QCOMPARE(results[loser].error().code, ErrorCode::Conflict);
+        QFile final(destination);
+        QVERIFY(final.open(QIODevice::ReadOnly));
+        QCOMPARE(final.readAll(), payloads[winner]);
+        QVERIFY(!QFileInfo::exists(partials[winner]));
+        QFile rejected(partials[loser]);
+        QVERIFY(rejected.open(QIODevice::ReadOnly));
+        QCOMPARE(rejected.readAll(), payloads[loser]);
     }
 
     void publicationRejectsEmptyMissingAndCrossDirectoryOutputs()

@@ -1128,7 +1128,8 @@ private slots:
                 QVERIFY(frame);
                 const int peak =
                     peakLevel(engine::frameToAudio(*frame, target.toDouble(), 48000, 2, 0).samples);
-                QVERIFY2(peak > 2000, qPrintable(QStringLiteral("decoded audio peak %1").arg(peak)));
+                QVERIFY2(peak > 2000,
+                         qPrintable(QStringLiteral("decoded audio peak %1").arg(peak)));
                 const QColor expected = start == 0 ? Qt::green : Qt::blue;
                 QVERIFY(isCloseTo(averageColor(frameOf(settings.outputPath, 0, target)), expected));
                 QVERIFY(partFiles().isEmpty());

@@ -399,9 +399,12 @@ Status RenderRunner::run(const std::atomic<bool>& cancelRequested, const Started
                       .arg(exportRate.displayName())
                       .arg(m_settings.includeAudio ? QStringLiteral("on")
                                                    : QStringLiteral("off"))));
-    const auto expectedUs =
-        projectSettings.frameRate.framesToMicroseconds(bounds->projectLength()).value_or(0);
-    const auto toleranceUs = exportRate.framesToMicroseconds(3).value_or(0) + 50'000;
+    // Partial-rate conversion maps both range endpoints before counting frames.
+    // The encoded duration therefore comes from the number of output frames,
+    // not from the original project-frame span.
+    const auto expectedUs = exportRate.framesToMicroseconds(total).value_or(0);
+    const auto toleranceUs = exportDurationToleranceUs(
+        m_settings.includeAudio, exportRate.framesToMicroseconds(3).value_or(0));
     // Verify the size as well as the duration. Fast/no-upscale presets must never
     // publish a video with dimensions different from those shown in the dialog.
     const bool expectedSize =

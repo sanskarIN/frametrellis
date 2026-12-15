@@ -194,8 +194,8 @@ private slots:
         QVERIFY(encodedDurationMatches(1'999'000, 2'000'000, silentTolerance));
         QVERIFY(!encodedDurationMatches(1'960'000, 2'000'000, silentTolerance));
         QVERIFY(!encodedDurationMatches(2'040'000, 2'000'000, silentTolerance));
-        QVERIFY(encodedDurationMatches(2'050'000, 2'000'000,
-                                       exportDurationToleranceUs(true, 120'000)));
+        QVERIFY(
+            encodedDurationMatches(2'050'000, 2'000'000, exportDurationToleranceUs(true, 120'000)));
         QVERIFY(encodedDurationMatches(2'000'000, 2'000'000, 0));
         QVERIFY(encodedDurationMatches(2'050'000, 2'000'000, 50'000));
         QVERIFY(encodedDurationMatches(1'950'000, 2'000'000, 50'000));

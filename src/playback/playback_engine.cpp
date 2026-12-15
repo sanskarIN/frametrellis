@@ -80,6 +80,18 @@ public:
     {
         {
             std::lock_guard lock(m_mutex);
+            if (command.type == Command::Type::Seek && !m_owner->isPlaying()) {
+                const auto target = std::clamp<FrameCount>(
+                    command.frame, 0, std::max<FrameCount>(m_owner->duration() - 1, 0));
+                // Scrubbing can submit the same rounded timeline frame again after the
+                // previous seek rendered. Reuse only a valid frame from the current
+                // generation; an edit, resize or transport command invalidates it first.
+                std::lock_guard frameLock(m_frameMutex);
+                if (m_frameGeneration == m_requestedGeneration && m_framePosition == target &&
+                    !m_frame.isNull()) {
+                    return;
+                }
+            }
             switch (command.type) {
             case Command::Type::SetProject:
             case Command::Type::ClearProject:

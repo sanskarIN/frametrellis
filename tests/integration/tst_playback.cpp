@@ -138,6 +138,46 @@ private slots:
         }
     }
 
+    void repeatedPausedSeekDoesNotDecodeAnAlreadyRenderedFrame()
+    {
+        playback::PlaybackEngine engine;
+        QSignalSpy frames(&engine, &playback::PlaybackEngine::frameReady);
+        engine.setAudioEnabled(false);
+        engine.setMaximumPreviewSize(QSize(160, 90));
+        Project p = project();
+        const Id clipId = p.timeline().tracks()[0].clips[0].id;
+        QVERIFY(p.timeline().trimClipEnd(clipId, 50, p.sourceLookup()));
+        engine.setProject(p);
+        QVERIFY(!waitForFrameAt(frames, 0).isNull());
+
+        engine.seek(15);
+        const QImage original = waitForFrameAt(frames, 15);
+        QVERIFY(!original.isNull());
+        QVERIFY(isCloseTo(averageColor(original), Qt::red));
+        const qint64 rendered = engine.renderedFrameCount();
+        frames.clear();
+        for (int i = 0; i < 4; ++i) {
+            engine.seek(15);
+            QVERIFY2(!frames.wait(150), "a settled same-frame seek rendered a duplicate image");
+            QCOMPARE(engine.renderedFrameCount(), rendered);
+        }
+        QCOMPARE(engine.position(), FrameCount{15});
+
+        // Keeping a position must not suppress an edit or a new preview profile.
+        QVERIFY(p.timeline().slipClip(clipId, 25, p.sourceLookup()));
+        engine.setProject(p);
+        engine.seek(15);
+        const QImage edited = waitForFrameAt(frames, 15);
+        QVERIFY(!edited.isNull());
+        QVERIFY(isCloseTo(averageColor(edited), Qt::green));
+        frames.clear();
+        engine.setMaximumPreviewSize(QSize(80, 80));
+        engine.seek(15);
+        const QImage resized = waitForFrameAt(frames, 15);
+        QCOMPARE(resized.size(), QSize(80, 46));
+        QVERIFY(isCloseTo(averageColor(resized), Qt::green));
+    }
+
     void previewSizeIsBounded()
     {
         playback::PlaybackEngine engine;

@@ -67,7 +67,10 @@ public:
     /// pixels). Returns an empty string when valid, otherwise a user-facing reason.
     Q_INVOKABLE QString validate(const QVariantMap& settings) const;
     Q_INVOKABLE QString describeOutput(const QVariantMap& settings) const;
+    /// Ordinary single exports never replace a file, including a late arrival.
     Q_INVOKABLE bool start(const QVariantMap& settings);
+    /// Accept only the settings snapshot shown by the overwrite confirmation.
+    Q_INVOKABLE bool startReplacing(const QVariantMap& confirmedSettings);
     /// Sequentially render 2–5 distinct export presets from one frozen project snapshot.
     /// Uses output-base + "-<preset-id>.mp4" and refuses any existing output.
     /// Each preset keeps its own quality/scaling/speed while inheriting FPS/range/audio choice.
@@ -88,6 +91,7 @@ signals:
     void finished(bool success, const QString& message);
 
 private:
+    bool startSingle(const QVariantMap& settings, bool replaceExisting);
     [[nodiscard]] Result<rendering::ExportSettings> toSettings(const QVariantMap& map) const;
     [[nodiscard]] Result<QVector<rendering::ExportSettings>>
     prepareBatch(const QVariantMap& settings, const QStringList& presetIds) const;

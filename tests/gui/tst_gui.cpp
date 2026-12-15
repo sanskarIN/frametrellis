@@ -4927,7 +4927,10 @@ private slots:
                                        {QStringLiteral("frameRate"), fps}};
             QCOMPARE(m_app->exporter()->validate(settings), QString());
             QSignalSpy finished(m_app->exporter(), &ui::ExportController::finished);
-            QVERIFY(m_app->exporter()->start(settings));
+            const bool started = QFileInfo::exists(destination)
+                                     ? m_app->exporter()->startReplacing(settings)
+                                     : m_app->exporter()->start(settings);
+            QVERIFY(started);
             m_app->project()->autosave(); // exercise recovery serialization during rendering
             QVERIFY(finished.count() > 0 || finished.wait(60'000));
             QVERIFY2(finished.first().at(0).toBool(),

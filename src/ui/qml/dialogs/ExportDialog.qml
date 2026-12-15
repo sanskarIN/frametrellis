@@ -91,11 +91,13 @@ FtDialog {
             exporter.startBatch(settings(), selectedBatchIds())
     }
     function startExport() {
-        if (exporter.fileExists(outputPath)) {
+        const requested = settings()
+        if (exporter.fileExists(requested.outputPath)) {
+            overwrite.pendingSettings = requested
             overwrite.open()
             return
         }
-        exporter.start(settings())
+        exporter.start(requested)
     }
 
     onOpened: {
@@ -123,11 +125,19 @@ FtDialog {
 
     ConfirmDialog {
         id: overwrite
+        property var pendingSettings: null
         title: qsTr("Replace the existing file?")
-        message: qsTr("“%1” already exists. It will be replaced only if the export succeeds.").arg(dialog.outputPath)
+        message: pendingSettings
+                 ? qsTr("“%1” already exists. It will be replaced only if the export succeeds.").arg(pendingSettings.outputPath)
+                 : ""
         acceptText: qsTr("Replace")
         showDiscard: false
-        onSaveRequested: dialog.exporter.start(dialog.settings())
+        onSaveRequested: {
+            const confirmed = pendingSettings
+            pendingSettings = null
+            if (confirmed)
+                dialog.exporter.startReplacing(confirmed)
+        }
     }
 
     contentItem: Flickable {

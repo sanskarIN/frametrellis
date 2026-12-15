@@ -269,7 +269,7 @@ Status validateExport(const ExportSettings& settings, const Project& project,
     }
     if (settings.protectExistingOutput && output.exists()) {
         return makeError(ErrorCode::Conflict,
-                         QStringLiteral("Batch output already exists. Choose another filename."));
+                         QStringLiteral("The output already exists. Choose another filename."));
     }
     if (output.exists() && !output.isFile()) {
         return makeError(ErrorCode::InvalidArgument,

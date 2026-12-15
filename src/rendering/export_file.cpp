@@ -13,9 +13,70 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <cerrno>
+#if defined(Q_OS_LINUX)
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#elif defined(Q_OS_MACOS)
+#include <stdio.h>
+#endif
 #endif
 
 namespace ft::rendering {
+
+#ifndef Q_OS_WIN
+namespace {
+
+int exclusiveRename(const std::filesystem::path& source, const std::filesystem::path& target)
+{
+#if defined(Q_OS_LINUX) && defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
+    return ::syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, target.c_str(),
+                     RENAME_NOREPLACE) == 0
+               ? 0
+               : errno;
+#elif defined(Q_OS_MACOS) && defined(RENAME_EXCL)
+    return ::renamex_np(source.c_str(), target.c_str(), RENAME_EXCL) == 0 ? 0 : errno;
+#else
+    Q_UNUSED(source);
+    Q_UNUSED(target);
+    return ENOSYS;
+#endif
+}
+
+std::error_code publishWithoutReplacement(const std::filesystem::path& source,
+                                          const std::filesystem::path& target)
+{
+    // Prefer an atomic rename: some filesystems support it but cannot create
+    // hard links. Never fall back to a replacement rename or a file copy.
+    const int renameError = exclusiveRename(source, target);
+    if (renameError == 0) {
+        return {};
+    }
+    if (renameError != ENOSYS && renameError != EINVAL && renameError != ENOTSUP) {
+        return {renameError, std::generic_category()};
+    }
+
+    std::error_code error;
+    std::filesystem::create_hard_link(source, target, error);
+    if (!error) {
+        // The verified bytes are already published. Failure to remove the
+        // additional name cannot safely be reported as failure or rolled back.
+        std::error_code cleanup;
+        std::filesystem::remove(source, cleanup);
+        if (cleanup) {
+            qCWarning(lcRender) << "Could not remove published export temporary file:"
+                                << QString::fromStdString(source.string())
+                                << QString::fromStdString(cleanup.message());
+        }
+    }
+    return error;
+}
+
+} // namespace
+#endif
 
 Status reserveRenderedFile(const QString& partPath)
 {
@@ -53,9 +114,10 @@ Status publishRenderedFile(const QString& partPath, const QString& destinationPa
         return makeError(ErrorCode::Conflict,
                          QStringLiteral("The export destination is not a regular file."));
     }
+    const QString alreadyExists =
+        QStringLiteral("The output already exists. Nothing was replaced.");
     if (!replaceExisting && destination.exists()) {
-        return makeError(ErrorCode::Conflict,
-                         QStringLiteral("The batch output already exists. Nothing was replaced."));
+        return makeError(ErrorCode::Conflict, alreadyExists);
     }
 #ifdef Q_OS_WIN
     const std::wstring source = QDir::toNativeSeparators(partPath).toStdWString();
@@ -63,10 +125,10 @@ Status publishRenderedFile(const QString& partPath, const QString& destinationPa
     const DWORD flags = MOVEFILE_WRITE_THROUGH | (replaceExisting ? MOVEFILE_REPLACE_EXISTING : 0);
     if (!MoveFileExW(source.c_str(), target.c_str(), flags)) {
         const DWORD error = GetLastError();
-        return makeError(!replaceExisting &&
-                                 (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
-                             ? ErrorCode::Conflict
-                             : ErrorCode::Io,
+        if (!replaceExisting && (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)) {
+            return makeError(ErrorCode::Conflict, alreadyExists);
+        }
+        return makeError(ErrorCode::Io,
                          QStringLiteral("The exported file could not be moved into place."),
                          QStringLiteral("Windows error %1").arg(error));
     }
@@ -77,22 +139,14 @@ Status publishRenderedFile(const QString& partPath, const QString& destinationPa
     if (replaceExisting) {
         std::filesystem::rename(source, target, error);
     } else {
-        // This atomic same-directory publication cannot replace a destination
-        // that another process created between the initial check and commit.
-        std::filesystem::create_hard_link(source, target, error);
-        if (!error) {
-            std::error_code cleanup;
-            std::filesystem::remove(source, cleanup);
-            if (cleanup) {
-                qCWarning(lcRender)
-                    << "Could not remove published batch temporary file:" << partPath
-                    << QString::fromStdString(cleanup.message());
-            }
-        }
+        // Refuse a destination created between preflight and publication.
+        error = publishWithoutReplacement(source, target);
     }
     if (error) {
-        return makeError(!replaceExisting && error == std::errc::file_exists ? ErrorCode::Conflict
-                                                                             : ErrorCode::Io,
+        if (!replaceExisting && error == std::errc::file_exists) {
+            return makeError(ErrorCode::Conflict, alreadyExists);
+        }
+        return makeError(ErrorCode::Io,
                          QStringLiteral("The exported file could not be moved into place."),
                          QString::fromStdString(error.message()));
     }

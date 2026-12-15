@@ -12,15 +12,13 @@ namespace ft::rendering {
 // This remains below one video frame throughout the supported 1..240 fps
 // range. With AAC present retain the legacy container-duration tolerance:
 // encoder padding and track end timestamps can extend aggregate duration.
-constexpr std::int64_t exportDurationToleranceUs(bool includeAudio,
-                                                std::int64_t threeFrameUs)
+constexpr std::int64_t exportDurationToleranceUs(bool includeAudio, std::int64_t threeFrameUs)
 {
     if (!includeAudio) {
         return 2'000;
     }
     constexpr std::int64_t paddingUs = 50'000;
-    if (threeFrameUs < 0 ||
-        threeFrameUs > std::numeric_limits<std::int64_t>::max() - paddingUs) {
+    if (threeFrameUs < 0 || threeFrameUs > std::numeric_limits<std::int64_t>::max() - paddingUs) {
         return -1;
     }
     return threeFrameUs + paddingUs;

@@ -22,6 +22,7 @@ root = Path("_perf_evidence").resolve()
 root.mkdir(exist_ok=False)
 stage = root / "stage"
 stage.mkdir()
+(root / "provenance.json").write_text(json.dumps(dict(artifact_id=artifact_id, expected_artifact_sha256=artifact_hash, expected_baseline_sha256=baseline_hash),indent=2),encoding="utf-8")
 
 def checked(args, **kwargs):
     return sp.run(list(map(str,args)), check=True, timeout=300, **kwargs)
@@ -62,7 +63,7 @@ for version,path in [("1.6.1",original),("1.6.2",candidate)]:
 
 env = dict(os.environ)
 env.pop("GH_TOKEN",None)
-sysroot = env["SystemRoot"]
+sysroot = os.environ["SystemRoot"]
 env["PATH"] = os.pathsep.join([sysroot,sysroot+r"\System32",sysroot+r"\System32\Wbem"])
 for key in ("QT_PLUGIN_PATH","QML_IMPORT_PATH","QML2_IMPORT_PATH","MLT_REPOSITORY",
             "MLT_DATA","FRAMETRELLIS_MLT_REPOSITORY","QT_QPA_PLATFORM"):
@@ -147,6 +148,10 @@ def render(version,label):
     seconds = time.perf_counter()-t
     if code:
         raise RuntimeError(f"{label} {version} failed: exit {code}")
+    event_log = (root / f"{label}-{version}.log").read_text(encoding="utf-8",errors="replace")
+    starts = [json.loads(line[4:]) for line in event_log.splitlines() if line.startswith("@ft ") and '"event":"started"' in line]
+    if len(starts)!=1 or starts[0].get("encoder")!="libx264":
+        raise ValueError(f"Expected CPU libx264: {starts}")
     return dict(version=version,label=label,seconds=round(seconds,6),peak_working_set_bytes=peak,
                 memory_samples=count,quality=media_report(dest))
 

@@ -106,7 +106,7 @@ public:
         m_cv.notify_one();
     }
 
-    QImage takeFrame(FrameCount* position)
+    bool takeFrame(QImage* image, FrameCount* position)
     {
         // The same lock orders request invalidation, publication and delivery. An old
         // queued GUI callback cannot deliver a frame from before a newer seek or edit.
@@ -116,10 +116,11 @@ public:
         *position = m_framePosition;
         if (!m_frameFresh || m_frameGeneration != m_requestedGeneration) {
             m_frameFresh = false;
-            return {};
+            return false;
         }
         m_frameFresh = false;
-        return m_frame;
+        *image = m_frame;
+        return true;
     }
 
 private:
@@ -127,8 +128,10 @@ private:
     bool applyCommands(std::deque<Command>& commands);
     void rebuild();
     void ensureProfile();
+    void resetUnavailableGraph();
+    void publishUnavailableFrame();
     std::unique_ptr<Mlt::Frame> renderFrame(FrameCount position, QImage* image);
-    void publish(const QImage& image, FrameCount position);
+    bool publish(const QImage& image, FrameCount position);
     void setPlaying(bool playing);
     /// Waits until the deadline or until a command arrives. Returns false if interrupted.
     bool sleepUntil(Clock::time_point deadline);
@@ -159,6 +162,8 @@ private:
     FrameRate m_profileRate;
     bool m_needsRebuild = false;
     bool m_needsRender = false;
+    bool m_graphUnavailable = false;
+    quint64 m_resetFrameGeneration = 0;
     bool m_playing = false;
     bool m_audioEnabled = true;
     bool m_loopEnabled = false;
@@ -237,6 +242,28 @@ void PlaybackEngine::Worker::ensureProfile()
     m_profileRate = settings.frameRate;
 }
 
+void PlaybackEngine::Worker::resetUnavailableGraph()
+{
+    m_tractor.reset();
+    m_position = 0;
+    m_duration = 0;
+    m_owner->m_duration = 0;
+    m_needsRender = false;
+    setPlaying(false);
+    m_graphUnavailable = true;
+    publishUnavailableFrame();
+}
+
+void PlaybackEngine::Worker::publishUnavailableFrame()
+{
+    // A newer transport command can obsolete even an already queued reset.
+    // Reissue it for the applied request until a valid graph takes over.
+    if (m_graphUnavailable && m_resetFrameGeneration != m_appliedGeneration &&
+        publish(QImage{}, 0)) {
+        m_resetFrameGeneration = m_appliedGeneration;
+    }
+}
+
 void PlaybackEngine::Worker::rebuild()
 {
     m_needsRebuild = false;
@@ -247,22 +274,17 @@ void PlaybackEngine::Worker::rebuild()
         m_tractor.reset();
         m_builder.reset();
         m_profile.reset();
-        m_duration = 0;
-        m_owner->m_duration = 0;
-        m_needsRender = false;
-        setPlaying(false);
+        resetUnavailableGraph();
         return;
     }
     if (!m_project) {
-        m_tractor.reset();
-        m_duration = 0;
-        m_owner->m_duration = 0;
+        resetUnavailableGraph();
         return;
     }
     ensureProfile();
     Result<engine::GraphBuildResult> built = m_builder->build(*m_project);
     if (!built) {
-        m_tractor.reset();
+        resetUnavailableGraph();
         const QString message = built.error().toString();
         qCWarning(lcPlayback) << "Preview graph failed:" << message;
         QMetaObject::invokeMethod(
@@ -275,6 +297,7 @@ void PlaybackEngine::Worker::rebuild()
             Qt::QueuedConnection);
         return;
     }
+    m_graphUnavailable = false;
     m_tractor = std::move(built->tractor);
     m_duration = built->duration;
     m_owner->m_duration = m_duration;
@@ -306,13 +329,13 @@ std::unique_ptr<Mlt::Frame> PlaybackEngine::Worker::renderFrame(FrameCount posit
     return frame;
 }
 
-void PlaybackEngine::Worker::publish(const QImage& image, FrameCount position)
+bool PlaybackEngine::Worker::publish(const QImage& image, FrameCount position)
 {
     bool schedule = false;
     {
         std::lock_guard commandLock(m_mutex);
         if (m_appliedGeneration != m_requestedGeneration) {
-            return;
+            return false;
         }
         std::lock_guard lock(m_frameMutex);
         m_frame = image;
@@ -333,6 +356,7 @@ void PlaybackEngine::Worker::publish(const QImage& image, FrameCount position)
             },
             Qt::QueuedConnection);
     }
+    return true;
 }
 
 bool PlaybackEngine::Worker::applyCommands(std::deque<Command>& commands)
@@ -447,6 +471,7 @@ void PlaybackEngine::Worker::run()
         if (!m_tractor) {
             m_needsRender = false;
             setPlaying(false);
+            publishUnavailableFrame();
             continue;
         }
 
@@ -454,7 +479,7 @@ void PlaybackEngine::Worker::run()
             if (m_needsRender) {
                 m_needsRender = false;
                 QImage image;
-                if (renderFrame(m_position, &image)) {
+                if (renderFrame(m_position, &image) && !image.isNull()) {
                     publish(image, m_position);
                 }
             }
@@ -528,7 +553,9 @@ void PlaybackEngine::Worker::run()
                 continue;
             }
         }
-        publish(image, m_position);
+        if (!image.isNull()) {
+            publish(image, m_position);
+        }
         ++m_position;
     }
     // MLT objects must be released on this thread, before MltRuntime::shutdown().
@@ -642,10 +669,13 @@ QImage PlaybackEngine::currentFrame() const
 void PlaybackEngine::deliverFromWorker()
 {
     FrameCount position = 0;
-    QImage image = m_worker->takeFrame(&position);
-    if (!image.isNull()) {
+    QImage image;
+    if (m_worker->takeFrame(&image, &position) &&
+        (!image.isNull() || !m_displayed.isNull())) {
         m_displayed = image;
-        ++m_deliveredFrames;
+        if (!image.isNull()) {
+            ++m_deliveredFrames;
+        }
         emit frameReady(image, position);
         emit positionChanged(position);
     }

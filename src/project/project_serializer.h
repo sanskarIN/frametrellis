@@ -33,7 +33,9 @@ Result<Project> fromJson(const QJsonObject& document, const QString& projectDir 
 QByteArray toBytes(const Project& project, const QString& projectDir = {});
 Result<Project> fromBytes(const QByteArray& data, const QString& projectDir = {});
 
-Status saveToFile(const Project& project, const QString& filePath);
+/// If requested, report the SHA-256 of the exact bytes only after publication succeeds.
+Status saveToFile(const Project& project, const QString& filePath,
+                  QByteArray* publishedDigest = nullptr);
 Result<Project> loadFromFile(const QString& filePath);
 
 } // namespace project_format

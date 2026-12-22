@@ -114,9 +114,9 @@ Status ProjectDocument::saveAs(const QString& filePath)
     return {};
 }
 
-Status ProjectDocument::saveCopy(const QString& filePath) const
+Status ProjectDocument::saveCopy(const QString& filePath, QByteArray* publishedDigest) const
 {
-    return project_format::saveToFile(m_project, filePath);
+    return project_format::saveToFile(m_project, filePath, publishedDigest);
 }
 
 QList<Id> ProjectDocument::refreshMediaStatus()

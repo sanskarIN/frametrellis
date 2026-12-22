@@ -363,15 +363,19 @@ bool MediaController::relinkMissingFolder(const QString& urlOrPath)
         Project working = m_project->project();
         std::vector<MediaAsset> accepted;
         int incompatible = 0;
+        int changed = scan->changedWhileProbing;
         for (const MediaAsset& updated : scan->candidates) {
             const MediaAsset* current = m_project->project().asset(updated.id);
             const auto snapshot =
                 std::find_if(missing.begin(), missing.end(),
                              [&](const MediaAsset& asset) { return asset.id == updated.id; });
-            const QFileInfo file(updated.filePath);
             if (!current || snapshot == missing.end() || current->status != MediaStatus::Missing ||
-                current->filePath != snapshot->filePath || !file.isFile() || file.isSymLink()) {
+                current->filePath != snapshot->filePath) {
                 ++incompatible;
+                continue;
+            }
+            if (!media::folderRelinkProbeStillMatches(updated)) {
+                ++changed;
                 continue;
             }
             Project candidate = working;
@@ -382,6 +386,16 @@ bool MediaController::relinkMissingFolder(const QString& urlOrPath)
             working = std::move(candidate);
             accepted.push_back(updated);
         }
+        // A long batch can spend additional time validating the timeline
+        // after its first candidate was checked. Recheck the final set once
+        // more before applying the single undoable edit.
+        std::erase_if(accepted, [&](const MediaAsset& candidate) {
+            if (media::folderRelinkProbeStillMatches(candidate)) {
+                return false;
+            }
+            ++changed;
+            return true;
+        });
         if (!accepted.empty()) {
             const bool applied =
                 m_project->execute(std::make_unique<RelinkMediaBatchCommand>(accepted));
@@ -396,14 +410,20 @@ bool MediaController::relinkMissingFolder(const QString& urlOrPath)
             }
         }
         const int skipped = scan->unmatched + scan->ambiguous + scan->probeFailed +
-                            scan->wrongKind + scan->skippedTruncated + incompatible;
-        emit statusMessage(
-            QStringLiteral("Relinked %1 missing media file(s), skipped %2 (%3 ambiguous).%4")
+                            scan->wrongKind + scan->skippedTruncated + incompatible + changed;
+        QString notice =
+            QStringLiteral("Relinked %1 missing media file(s), skipped %2 (%3 ambiguous).")
                 .arg(accepted.size())
                 .arg(skipped)
-                .arg(scan->ambiguous)
-                .arg(scan->truncated ? QStringLiteral(" Scan limit reached; try a smaller folder.")
-                                     : QString()));
+                .arg(scan->ambiguous);
+        if (scan->truncated) {
+            notice += QStringLiteral(" Scan limit reached; try a smaller folder.");
+        }
+        if (changed > 0) {
+            notice += QStringLiteral(" %1 replacement file(s) changed; rescan to try again.")
+                          .arg(changed);
+        }
+        emit statusMessage(notice);
     });
     watcher->setFuture(QtConcurrent::run(
         [directory, missing] { return media::discoverRelinkCandidates(directory, missing); }));

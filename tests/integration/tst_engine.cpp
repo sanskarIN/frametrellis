@@ -921,6 +921,64 @@ private slots:
         QVERIFY(isCloseTo(averageColor(renderAt(p, 10)), Qt::white));
     }
 
+    void overlappingSingleFrameAudioSurvivesSeekGainAndTrackMute()
+    {
+        if (!engine::MltRuntime::capabilities().volumeFilter) {
+            QSKIP("The half-gain comparison requires the MLT volume filter.");
+        }
+        QList<Id> ids;
+        const Project base = projectWith({m_media.tone}, &ids);
+        QCOMPARE(ids.size(), qsizetype{1});
+        QVERIFY(base.timeline().tracks().size() >= 4);
+        const auto first = base.timeline().tracks()[2].id;
+        const auto second = base.timeline().tracks()[3].id;
+
+        for (int mask = 0; mask < 4; ++mask) {
+            decltype(engine::AudioBlock{}.samples) reference;
+            for (const FrameCount length : {2, 1}) {
+                Project project = base;
+                Clip left = clipOf(ids[0], 3, 12, length);
+                Clip right = clipOf(ids[0], 3, 21, length);
+                right.properties.gain = 0.5;
+                Clip tail = clipOf(ids[0], 8, 0, 2);
+                tail.properties.muted = true;
+                QVERIFY(project.timeline().insertClip(first, left, project.sourceLookup()));
+                QVERIFY(project.timeline().insertClip(second, right, project.sourceLookup()));
+                QVERIFY(project.timeline().insertClip(first, tail, project.sourceLookup()));
+                QVERIFY(project.timeline().setTrackMuted(first, (mask & 1) != 0));
+                QVERIFY(project.timeline().setTrackMuted(second, (mask & 2) != 0));
+
+                auto profile = engine::createProfile(160, 90, project.settings().frameRate);
+                engine::TimelineGraphBuilder builder(*profile);
+                auto graph = builder.build(project);
+                QVERIFY(graph);
+                QCOMPARE(graph->duration, FrameCount{10});
+                for (const int position : {3, 4, 3, 0, 6, 3}) {
+                    graph->tractor->seek(position);
+                    std::unique_ptr<Mlt::Frame> frame(graph->tractor->get_frame());
+                    QVERIFY(frame);
+                    const auto audio = engine::frameToAudio(*frame, 25.0, 48000, 2, position);
+                    QCOMPARE(audio.samples.size(), std::size_t{3840});
+                    if (position == 3) {
+                        if (length == 2 && reference.empty()) {
+                            reference = audio.samples;
+                            if (mask == 3) {
+                                QCOMPARE(peakLevel(reference), 0);
+                            } else {
+                                QVERIFY(peakLevel(reference) > 1000);
+                            }
+                        }
+                        QVERIFY2(audio.samples == reference,
+                                 qPrintable(QStringLiteral("duration %1, mute mask %2")
+                                                .arg(length).arg(mask)));
+                    } else if (length == 1 || position != 4) {
+                        QCOMPARE(peakLevel(audio.samples), 0);
+                    }
+                }
+            }
+        }
+    }
+
     void synchronizedVideoAndAudioKeepsOneAudibleSourceInTheEngine()
     {
         if (!engine::MltRuntime::capabilities().volumeFilter) {

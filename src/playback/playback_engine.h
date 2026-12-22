@@ -59,6 +59,7 @@ public:
     [[nodiscard]] qint64 deliveredFrameCount() const { return m_deliveredFrames.load(); }
 
 signals:
+    /// A null image explicitly clears a previously displayed preview.
     void frameReady(const QImage& image, ft::FrameCount position);
     void positionChanged(ft::FrameCount position);
     void durationChanged(ft::FrameCount duration);
@@ -78,7 +79,9 @@ private:
     std::atomic<bool> m_audioAvailable{false};
     std::atomic<qint64> m_renderedFrames{0};
     std::atomic<qint64> m_deliveredFrames{0};
-    FrameCount m_lastEmittedDuration = -1;
+    // duration() already exposes zero before the first project. A worker
+    // delivery carrying that same value is not a transport state change.
+    FrameCount m_lastEmittedDuration = 0;
     bool m_lastEmittedPlaying = false;
     QImage m_displayed;
     // Construct last: Worker starts its thread in its constructor and can immediately

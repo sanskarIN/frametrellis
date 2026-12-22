@@ -1489,6 +1489,71 @@ private slots:
         QVERIFY(media::probeMedia(settings.outputPath));
     }
 
+    void helperProcessExportsInteriorOneFrameAudioEdit()
+    {
+        for (const bool mute : {false, true}) {
+            Project p = project();
+            const Track& videoTrack = p.timeline().tracks()[0];
+            QVERIFY(!videoTrack.clips.empty());
+            ClipProperties videoMute = videoTrack.clips.front().properties;
+            videoMute.muted = true;
+            QVERIFY(p.timeline().setClipProperties(videoTrack.clips.front().id, videoMute));
+            const Track& audioTrack = p.timeline().tracks()[2];
+            QVERIFY(!audioTrack.clips.empty());
+            const Id trackId = audioTrack.id;
+            Clip pulse = audioTrack.clips.front();
+            QVERIFY(p.timeline().removeClip(pulse.id));
+            pulse.start = 15;
+            pulse.sourceIn = 12;
+            pulse.duration = 1;
+            QVERIFY(p.timeline().insertClip(trackId, pulse, p.sourceLookup()));
+            QVERIFY(p.timeline().setTrackMuted(trackId, mute));
+            QVERIFY(p.validate());
+
+            // Export the full 50-frame edit. Only the interior audio clip is one frame.
+            ExportSettings settings;
+            settings.outputPath = m_dir.filePath(
+                QStringLiteral("interior-%1.mp4").arg(mute ? QStringLiteral("muted")
+                                                          : QStringLiteral("audible")));
+            settings.speedPreset = QStringLiteral("ultrafast");
+            RenderJob job(QStringLiteral(FT_RENDER_HELPER));
+            QSignalSpy finished(&job, &RenderJob::finished);
+            QVERIFY(job.start(p, settings));
+            QVERIFY(finished.count() > 0 || finished.wait(60'000));
+            QVERIFY2(job.state() == RenderJob::State::Succeeded,
+                     qPrintable(job.errorMessage() + job.errorDetail()));
+            const auto info = media::probeMedia(settings.outputPath);
+            QVERIFY(info);
+            QVERIFY(info->hasAudio);
+            QVERIFY(info->hasVideo);
+            auto profile = engine::createProfile(160, 90, p.settings().frameRate);
+            const QByteArray resource = QByteArrayLiteral("avformat:") + settings.outputPath.toUtf8();
+            Mlt::Producer output(*profile, resource.constData());
+            QVERIFY(output.is_valid());
+            QCOMPARE(static_cast<int>(output.get_playtime()), 50);
+            int activePeak = 0;
+            int guardPeak = 0;
+            for (int position = 0; position < 50; ++position) {
+                output.seek(position);
+                std::unique_ptr<Mlt::Frame> frame(output.get_frame());
+                QVERIFY(frame);
+                const auto block = engine::frameToAudio(*frame, 25.0, 48000, 2, position);
+                QCOMPARE(block.sampleFrames(), 1920);
+                const int level = peakLevel(block.samples);
+                // Adjacent frames may contain AAC pre-echo/tail, so guard beyond them.
+                if (position >= 14 && position <= 16) {
+                    activePeak = std::max(activePeak, level);
+                } else if (position <= 11 || position >= 19) {
+                    guardPeak = std::max(guardPeak, level);
+                }
+            }
+            QVERIFY2(mute ? activePeak < 200 : activePeak > 1500,
+                     qPrintable(QStringLiteral("mute=%1, active=%2").arg(mute).arg(activePeak)));
+            QVERIFY2(guardPeak < 200, qPrintable(QStringLiteral("guard=%1").arg(guardPeak)));
+            QVERIFY(partFiles().isEmpty());
+        }
+    }
+
     void helperProcessPreservesVolumeKeyframesInEncodedAudio()
     {
         Project p = project();

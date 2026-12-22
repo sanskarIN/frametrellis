@@ -342,6 +342,97 @@ private slots:
         engine.pause();
     }
 
+    void failedGraphClearsVisibleFrameAndResetsTransport()
+    {
+        playback::PlaybackEngine engine;
+        engine.setAudioEnabled(false);
+        QSignalSpy frames(&engine, &playback::PlaybackEngine::frameReady);
+        QSignalSpy errors(&engine, &playback::PlaybackEngine::errorOccurred);
+        QSignalSpy positions(&engine, &playback::PlaybackEngine::positionChanged);
+        const Project ready = project();
+        QVERIFY(!ready.timeline().tracks()[0].clips.empty());
+        engine.setProject(ready);
+        engine.seek(30);
+        const QImage green = waitForFrameAt(frames, 30);
+        QVERIFY(!green.isNull());
+        QVERIFY(isCloseTo(averageColor(green), Qt::green));
+        QCOMPARE(engine.position(), FrameCount{30});
+        QCOMPARE(engine.duration(), FrameCount{75});
+
+        // Inject an out-of-range in-memory snapshot through the history restoration
+        // API. Normal timeline edits reject this value. The native builder rejects
+        // it before creating a graph, without platform-specific broken media.
+        Project overlong = ready;
+        auto tracks = overlong.timeline().tracks();
+        tracks[0].clips[0].start = std::numeric_limits<int>::max() / 2;
+        overlong.timeline().restoreTracks(std::move(tracks));
+        QVERIFY(overlong.timeline().duration() > std::numeric_limits<int>::max() / 2);
+        frames.clear();
+        engine.setProject(overlong);
+        // Wait on worker state without dispatching the previously queued frame, then
+        // supersede its generation with a seek while the graph is unavailable.
+        QElapsedTimer wait;
+        wait.start();
+        while (engine.duration() != 0 && wait.elapsed() < 5000) {
+            QTest::qSleep(2);
+        }
+        QCOMPARE(engine.duration(), FrameCount{0});
+        engine.seek(300);
+        QTRY_COMPARE(errors.count(), 1);
+        QTRY_VERIFY(engine.currentFrame().isNull());
+        QCOMPARE(engine.duration(), FrameCount{0});
+        QCOMPARE(engine.position(), FrameCount{0});
+        QVERIFY(!engine.isPlaying());
+        QVERIFY(!frames.isEmpty());
+        QVERIFY(frames.last().at(0).value<QImage>().isNull());
+        QVERIFY(!positions.isEmpty());
+        QCOMPARE(positions.last().at(0).value<FrameCount>(), FrameCount{0});
+
+        frames.clear();
+        engine.setProject(ready);
+        engine.seek(60);
+        const QImage blue = waitForFrameAt(frames, 60);
+        QVERIFY(!blue.isNull());
+        QVERIFY(isCloseTo(averageColor(blue), Qt::blue));
+        QCOMPARE(engine.duration(), FrameCount{75});
+        QCOMPARE(errors.count(), 1);
+
+        frames.clear();
+        engine.clearProject();
+        QTRY_VERIFY(engine.currentFrame().isNull());
+        QCOMPARE(engine.duration(), FrameCount{0});
+        QCOMPARE(engine.position(), FrameCount{0});
+        QCOMPARE(frames.count(), 1);
+        QVERIFY(frames.last().at(0).value<QImage>().isNull());
+    }
+
+    void initialUnavailableGraphDoesNotAnnounceUnchangedDuration()
+    {
+        playback::PlaybackEngine engine;
+        QSignalSpy durations(&engine, &playback::PlaybackEngine::durationChanged);
+        QSignalSpy errors(&engine, &playback::PlaybackEngine::errorOccurred);
+        engine.setMaximumPreviewSize(QSize(160, 90));
+        const Project ready = project();
+        auto tracks = ready.timeline().tracks();
+        QVERIFY(!tracks[0].clips.empty());
+        tracks[0].clips[0].start = std::numeric_limits<int>::max() / 2;
+        Project overlong = ready;
+        overlong.timeline().restoreTracks(std::move(tracks));
+        engine.setProject(overlong);
+        // A real worker error makes this an ordered check without a fixed
+        // sleep. The model was already at zero before either rebuild request.
+        QTRY_COMPARE(errors.size(), 1);
+        QCOMPARE(engine.duration(), FrameCount{0});
+        QCOMPARE(durations.size(), 0);
+
+        engine.setProject(ready);
+        QTRY_COMPARE(durations.size(), 1);
+        QCOMPARE(durations.at(0).at(0).value<FrameCount>(), FrameCount{75});
+        engine.clearProject();
+        QTRY_COMPARE(durations.size(), 2);
+        QCOMPARE(durations.at(1).at(0).value<FrameCount>(), FrameCount{0});
+    }
+
     void emptyAndClearedProjects()
     {
         playback::PlaybackEngine engine;

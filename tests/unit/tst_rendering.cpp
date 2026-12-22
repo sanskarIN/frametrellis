@@ -4,6 +4,7 @@
 #include "rendering/export_settings.h"
 #include "rendering/render_job.h"
 #include "rendering/render_protocol.h"
+#include "rendering/rendered_mp4_count.h"
 
 #include <QDir>
 #include <QFile>
@@ -13,6 +14,9 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QtEndian>
+
+#include <cstring>
 
 #include <algorithm>
 #include <array>
@@ -66,6 +70,48 @@ private slots:
         QFile f(m_mediaPath);
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write("placeholder");
+    }
+
+    void independentlyVerifiesRenderedVideoSampleCount()
+    {
+        const auto box = [](const char* type, const QByteArray& payload) {
+            QByteArray bytes(4, '\0');
+            qToBigEndian(static_cast<quint32>(payload.size() + 8), bytes.data());
+            return bytes + QByteArray(type, 4) + payload;
+        };
+        const auto track = [&](const char* handler, quint32 samples) {
+            QByteArray stsz(12, '\0');
+            qToBigEndian(quint32{128}, stsz.data() + 4);
+            qToBigEndian(samples, stsz.data() + 8);
+            const auto hdlr = box("hdlr", QByteArray(8, '\0') + QByteArray(handler, 4));
+            const auto minf = box("minf", box("stbl", box("stsz", stsz)));
+            return box("trak", box("mdia", hdlr + minf));
+        };
+        const auto verify = [](const QByteArray& bytes, std::uint64_t expected) {
+            const auto size = static_cast<std::uint64_t>(bytes.size());
+            const auto count = renderedMp4VideoSamples(size, [&](std::uint64_t at,
+                                                                  unsigned char* out,
+                                                                  unsigned length) {
+                if (at > size || length > size - at) {
+                    return false;
+                }
+                std::memcpy(out, bytes.constData() + at, length);
+                return true;
+            });
+            return renderedMp4CountMatches(count, expected);
+        };
+        const auto audio = track("soun", 20);
+        const auto video = track("vide", 10);
+        const auto movie = box("moov", audio + video);
+        QVERIFY(verify(movie, 10));
+        QVERIFY(!verify(box("moov", audio + track("vide", 9)), 10));
+        QVERIFY(verify(box("moov", track("vide", 1)), 1));
+        QVERIFY(!verify(movie.chopped(1), 10));
+        QVERIFY(!verify(box("moov", audio), 10));
+        QVERIFY(!verify(box("moov", video + video), 10));
+        QVERIFY(!verify(movie + box("moof", {}), 10));
+        QVERIFY(!verify(box("moov", video + box("mvex", {})), 10));
+        QVERIFY(!verify(movie, 0));
     }
 
     void validSettingsPass()

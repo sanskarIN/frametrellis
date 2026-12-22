@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
+#include <QUuid>
 #include <mlt++/Mlt.h>
 
 #include <cmath>
@@ -19,6 +20,46 @@ namespace ft::engine {
 namespace {
 
 constexpr double kSilenceDb = -90.0;
+
+constexpr const char* kWitnessKey = "ft.audioWitnessKey";
+
+mlt_frame witnessCutAudio(mlt_filter filter, mlt_frame frame)
+{
+    const char* key = mlt_properties_get(MLT_FILTER_PROPERTIES(filter), kWitnessKey);
+    mlt_properties props = MLT_FRAME_PROPERTIES(frame);
+    if (key) {
+        mlt_properties_set_int(props, key, mlt_properties_get_int(props, "test_audio") ? 0 : 1);
+    }
+    return frame;
+}
+
+mlt_frame recoverPlaylistAudio(mlt_filter filter, mlt_frame frame)
+{
+    const char* key = mlt_properties_get(MLT_FILTER_PROPERTIES(filter), kWitnessKey);
+    mlt_properties props = MLT_FRAME_PROPERTIES(frame);
+    if (key && mlt_properties_get_int(props, key) == 1) {
+        mlt_properties_set_int(props, key, 0);
+        if (mlt_properties_get_int(props, "test_audio") == 1) {
+            mlt_properties_set_int(props, "test_audio", 0);
+        }
+    }
+    return frame;
+}
+
+bool attachAudioWitness(Mlt::Service& service, const QByteArray& key,
+                        mlt_frame (*process)(mlt_filter, mlt_frame))
+{
+    mlt_filter filter = mlt_filter_new();
+    if (!filter) {
+        return false;
+    }
+    filter->process = process;
+    const bool attached =
+        mlt_properties_set(MLT_FILTER_PROPERTIES(filter), kWitnessKey, key.constData()) == 0 &&
+        mlt_service_attach(service.get_service(), filter) == 0;
+    mlt_filter_close(filter); // Service retains its own reference on successful attach.
+    return attached;
+}
 
 QString keyframes(std::initializer_list<std::pair<FrameCount, double>> points)
 {
@@ -391,6 +432,8 @@ Result<GraphBuildResult> TimelineGraphBuilder::build(const Project& project,
     for (const Track& track : timeline.tracks()) {
         Mlt::Playlist playlist(m_profile);
         playlist.set("ft.track", track.id.toUtf8().constData());
+        QByteArray audioWitnessKey;
+        bool recoverOneFrameAudio = false;
 
         // Transitions overlap the clips around a cut: the outgoing clip continues after() frames
         // past its end and the incoming clip starts before() frames early. The extended clips are
@@ -476,6 +519,20 @@ Result<GraphBuildResult> TimelineGraphBuilder::build(const Project& project,
                         return transform.error();
                     }
                 }
+                // Nested transition playlists and video/image producers have not been
+                // qualified for this compatibility shim.
+                if (track.kind == TrackKind::Audio && track.transitions.empty() &&
+                    asset->info.kind == MediaKind::Audio && length == 1) {
+                    if (audioWitnessKey.isEmpty()) {
+                        audioWitnessKey = QByteArrayLiteral("ft.oneFrameAudio.") +
+                                          QUuid::createUuid().toString(QUuid::WithoutBraces).toLatin1();
+                    }
+                    if (!attachAudioWitness(*cut, audioWitnessKey, witnessCutAudio)) {
+                        return makeError(ErrorCode::Engine,
+                                         QStringLiteral("Could not prepare one-frame audio."));
+                    }
+                    recoverOneFrameAudio = true;
+                }
                 if (before > 0 || after > 0) {
                     // Mixing cuts the clip again from its source; wrapping it keeps the clip's
                     // filters (volume, fades, picture) active inside the transition.
@@ -513,6 +570,12 @@ Result<GraphBuildResult> TimelineGraphBuilder::build(const Project& project,
                 crossfade.set("end", 1.0);
                 playlist.mix_add(region, &crossfade);
             }
+        }
+
+        if (recoverOneFrameAudio &&
+            !attachAudioWitness(playlist, audioWitnessKey, recoverPlaylistAudio)) {
+            return makeError(ErrorCode::Engine,
+                             QStringLiteral("Could not prepare one-frame audio playback."));
         }
 
         int hide = 0;

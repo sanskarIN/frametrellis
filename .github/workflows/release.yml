@@ -19,6 +19,7 @@ on:
       - "docs/releases/v1.5.4.md"
       - "docs/releases/v1.6.0.md"
       - "docs/releases/v1.6.1.md"
+      - "docs/releases/v1.6.2.md"
       - ".github/workflows/release.yml"
       - ".github/workflows/release-assets.yml"
       - ".github/workflows/release-assets-v15-source.yml"
@@ -35,6 +36,14 @@ on:
         type: string
       v161_preparation_approval:
         description: "v1.6.1 only: explicit Windows x64 binaries and Linux/macOS source preparation"
+        required: false
+        type: string
+      v162_source_sha:
+        description: "v1.6.2 only: exact protected-main commit SHA"
+        required: false
+        type: string
+      v162_preparation_approval:
+        description: "v1.6.2 only: explicit Windows x64 binaries and Linux/macOS source preparation"
         required: false
         type: string
 
@@ -63,6 +72,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           V161_SOURCE_SHA: ${{ inputs.v161_source_sha }}
           V161_PREPARATION_APPROVAL: ${{ inputs.v161_preparation_approval }}
+          V162_SOURCE_SHA: ${{ inputs.v162_source_sha }}
+          V162_PREPARATION_APPROVAL: ${{ inputs.v162_preparation_approval }}
         run: |
           set -euo pipefail
           # project() spans several lines; -z makes grep treat the file as one record.
@@ -90,11 +101,11 @@ jobs:
             policy="--v154-source-build-assets"
           elif [[ "$project" == "1.6.0" ]]; then
             policy="--v160-source-build-assets"
-          elif [[ "$project" == "1.6.1" ]]; then
+          elif [[ "$project" == "1.6.1" || "$project" == "1.6.2" ]]; then
             # Keep the normal main push read-only; packaging requires a separate
             # owner dispatch, exact frozen SHA and version-specific scope.
             if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
-              echo "v1.6.1 candidate preparation awaits an explicit owner dispatch."
+              echo "$tag candidate preparation awaits an explicit owner dispatch."
               exit 0
             fi
             if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ||
@@ -102,25 +113,32 @@ jobs:
                   "$GITHUB_REF" != "refs/heads/main" ||
                   "$GITHUB_ACTOR" != "sanskarIN" ||
                   "$GITHUB_TRIGGERING_ACTOR" != "sanskarIN" ]]; then
-              echo "::error::v1.6.1 preparation requires the owner on protected main"
+              echo "::error::$tag preparation requires the owner on protected main"
               exit 1
             fi
-            if [[ ! "$V161_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ||
-                  "$V161_SOURCE_SHA" != "$GITHUB_SHA" ||
-                  "$V161_SOURCE_SHA" != "$(git rev-parse HEAD)" ]]; then
-              echo "::error::Expected the exact checked-out v1.6.1 main SHA"
+            if [[ "$project" == "1.6.1" ]]; then
+              source_sha="$V161_SOURCE_SHA"
+              policy="--v161-source-build-assets"
+              extra=(--v161-preparation-approval "$V161_PREPARATION_APPROVAL")
+            else
+              source_sha="$V162_SOURCE_SHA"
+              policy="--v162-source-build-assets"
+              extra=(--v162-preparation-approval "$V162_PREPARATION_APPROVAL")
+            fi
+            if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ ||
+                  "$source_sha" != "$GITHUB_SHA" ||
+                  "$source_sha" != "$(git rev-parse HEAD)" ]]; then
+              echo "::error::Expected the exact checked-out $tag main SHA"
               exit 1
             fi
             if ! gh api "repos/$GITHUB_REPOSITORY/branches/main" |
-                jq -e --arg sha "$V161_SOURCE_SHA" '.protected and (.commit.sha == $sha)' >/dev/null; then
+                jq -e --arg sha "$source_sha" '.protected == true and (.commit.sha == $sha)' >/dev/null; then
               echo "::error::Protected main has moved or could not be authenticated"
               exit 1
             fi
-            policy="--v161-source-build-assets"
-            extra=(--v161-preparation-approval "$V161_PREPARATION_APPROVAL")
           fi
-          if ! python3 packaging/release_version.py --tag "$tag" \
-                 --project-version "$project" "$policy" "${extra[@]}" >> "$GITHUB_OUTPUT"; then
+          if ! version_outputs=$(python3 packaging/release_version.py --tag "$tag" \
+                 --project-version "$project" "$policy" "${extra[@]}"); then
             echo "::error::Invalid tag, version or explicitly selected asset scope"
             exit 1
           fi
@@ -138,7 +156,8 @@ jobs:
             echo "::error::Release notes $notes have a DRAFT / NOT RELEASED preamble"
             exit 1
           fi
-          # tag/version/package_version already emitted by release_version.py
+          # Do not enable downstream work until all validation succeeds.
+          printf '%s\n' "$version_outputs" >> "$GITHUB_OUTPUT"
 
   packages:
     name: Windows packages
@@ -237,7 +256,7 @@ jobs:
           { cat "docs/releases/v${VERSION%%-*}.md"; echo; cat release-assets.md; } > release-notes.md
           cat release-notes.md
       - name: Independently verify offline stable candidate before artifact upload
-        if: env.RELEASE_VERSION == '1.5.2' || env.RELEASE_VERSION == '1.5.3' || env.RELEASE_VERSION == '1.5.4' || env.RELEASE_VERSION == '1.6.0' || env.RELEASE_VERSION == '1.6.1'
+        if: env.RELEASE_VERSION == '1.5.2' || env.RELEASE_VERSION == '1.5.3' || env.RELEASE_VERSION == '1.5.4' || env.RELEASE_VERSION == '1.6.0' || env.RELEASE_VERSION == '1.6.1' || env.RELEASE_VERSION == '1.6.2'
         run: |
           set -euo pipefail
           python3 packaging/verify_release_assets.py --version "$VERSION" --directory release
@@ -248,12 +267,22 @@ jobs:
           # They are extended with download details, never substituted.
           python3 -c 'import pathlib,sys; source=pathlib.Path(sys.argv[1]).read_bytes(); result=pathlib.Path("release-notes.md").read_bytes(); sys.exit(0 if source and result.startswith(source) else 1)' "docs/releases/v$VERSION.md"
 
-      - name: Save a v1.6.1 preparation provenance receipt
-        if: env.RELEASE_VERSION == '1.6.1'
+      - name: Save the offline preparation provenance receipt
+        if: env.RELEASE_VERSION == '1.6.1' || env.RELEASE_VERSION == '1.6.2'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sha="$(git rev-parse HEAD)"
           [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" == "$GITHUB_SHA" ]]
+          # Fail closed if protected main moved while the packages were built.
+          if [[ "$RELEASE_VERSION" == "1.6.2" ]]; then
+            if ! gh api "repos/$GITHUB_REPOSITORY/branches/main" |
+                jq -e --arg sha "$sha" '.protected == true and (.commit.sha == $sha)' >/dev/null; then
+              echo "::error::Protected main moved during v1.6.2 preparation or cannot be authenticated"
+              exit 1
+            fi
+          fi
           printf '%s\n' "$sha" > SOURCE_COMMIT.txt
       - name: Save complete verified files for owner-published GitHub release
         uses: actions/upload-artifact@v6

@@ -8,6 +8,7 @@
 #include "engine/timeline_graph.h"
 #include "media/media_probe.h"
 #include "rendering/export_file.h"
+#include "rendering/rendered_mp4_count.h"
 
 #include <QDir>
 #include <QFile>
@@ -194,6 +195,7 @@ Status RenderRunner::run(const std::atomic<bool>& cancelRequested, const Started
     std::unique_ptr<Mlt::Chain> frameRateChain;
     std::unique_ptr<Mlt::Link> frameRateLink;
     std::unique_ptr<Mlt::Playlist> rangePlaylist;
+    std::unique_ptr<Mlt::Producer> singleFrameCut;
     Mlt::Profile* encodingProfile = projectProfile.get();
     Mlt::Producer* encodingProducer = tractor.get();
     if (exportRate != projectSettings.frameRate) {
@@ -231,7 +233,17 @@ Status RenderRunner::run(const std::atomic<bool>& cancelRequested, const Started
     // preserving the correct MLT source timestamps and keeping audio/video PTS
     // local to the exported segment. Do NOT trim the underlying tractor or
     // timeremap chain: that would reinterpret absolute positions on a seek.
-    if (bounds->outputStart != 0 || bounds->outputEnd != *fullOutputTotal) {
+    if (total == 1 && *fullOutputTotal > 1) {
+        // MLT's playlist treats a one-frame clip as a freeze frame and forces test audio
+        // (silence). A direct cut retains the source audio and still pauses at range EOF.
+        const auto position = static_cast<int>(bounds->outputStart);
+        singleFrameCut.reset(encodingProducer->cut(position, position));
+        if (!singleFrameCut || !singleFrameCut->is_valid()) {
+            return makeError(ErrorCode::Engine,
+                             QStringLiteral("Could not prepare the selected export range."));
+        }
+        encodingProducer = singleFrameCut.get();
+    } else if (bounds->outputStart != 0 || bounds->outputEnd != *fullOutputTotal) {
         rangePlaylist = std::make_unique<Mlt::Playlist>(*encodingProfile);
         if (!rangePlaylist->is_valid() ||
             rangePlaylist->append(*encodingProducer, static_cast<int>(bounds->outputStart),
@@ -444,6 +456,31 @@ Status RenderRunner::run(const std::atomic<bool>& cancelRequested, const Started
                                   : QStringLiteral("Rendering failed: the output audio, "
                                                    "dimensions, FPS or duration were incorrect."),
                          detail);
+    }
+    // Duration includes possible AAC padding; require the independent video sample count.
+    std::optional<std::uint64_t> videoSamples;
+    {
+        QFile encoded(partPath);
+        if (encoded.open(QIODevice::ReadOnly) && encoded.size() > 0) {
+            videoSamples = renderedMp4VideoSamples(
+                static_cast<std::uint64_t>(encoded.size()),
+                [&](std::uint64_t offset, unsigned char* bytes, unsigned readSize) {
+                    return encoded.seek(static_cast<qint64>(offset)) &&
+                           encoded.read(reinterpret_cast<char*>(bytes), readSize) == readSize;
+                });
+        }
+    }
+    if (cancelRequested.load()) {
+        return cancelledResult();
+    }
+    if (!renderedMp4CountMatches(videoSamples, static_cast<std::uint64_t>(total))) {
+        QFile::remove(partPath);
+        return makeError(
+            ErrorCode::Io, QStringLiteral("The rendered video frame count was incorrect."),
+            QStringLiteral("Expected %1 video samples; found %2.")
+                .arg(total)
+                .arg(videoSamples ? QString::number(static_cast<qulonglong>(*videoSamples))
+                                  : QStringLiteral("an unreadable sample table")));
     }
     if (progress) {
         progress(Progress{total, total});

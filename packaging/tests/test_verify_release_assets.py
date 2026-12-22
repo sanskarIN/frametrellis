@@ -46,16 +46,46 @@ class ReleaseAssetVerificationTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        self.write_source_archive()
+
+    def write_source_archive(self, *, listed=None, packaged=None, version=None):
+        package = "mingw-w64-test-1.0-1.src.tar.zst"
+        listed = [package] if listed is None else listed
+        packaged = [package] if packaged is None else packaged
+        version = self.VERSION if version is None else version
+        root = f"FrameTrellis-{self.VERSION}-windows-x64"
+        contents = [(f"{root}-sources.json", json.dumps({
+            "version": version,
+            "base_url": "https://repo.msys2.org/mingw/sources/",
+            "archives": listed,
+        }).encode("utf-8"))]
+        contents.extend((name, b"synthetic source package") for name in packaged)
         with tarfile.open(self.sources, "w") as archive:
-            for name in (
-                "pkg/FrameTrellis-1.4.0-windows-x64-sources.json",
-                "pkg/mingw-w64-test-1.0-1.src.tar.zst",
-            ):
-                data = b"test"
-                info = tarfile.TarInfo(name)
+            top = tarfile.TarInfo(f"{root}-third-party-sources")
+            top.type = tarfile.DIRTYPE
+            archive.addfile(top)
+            for name, data in contents:
+                info = tarfile.TarInfo(f"{top.name}/{name}")
                 info.size = len(data)
                 archive.addfile(info, io.BytesIO(data))
         self.refresh_manifest()
+
+    def test_source_archive_must_match_inventory(self):
+        first = "mingw-w64-first-1.0-1.src.tar.zst"
+        second = "mingw-w64-second-2.0-1.src.tar.zst"
+        cases = (
+            ([first, second], [first], self.VERSION, "missing="),
+            ([first], [first, second], self.VERSION, "extra="),
+            ([first, first], [first], self.VERSION, "Duplicate source inventory"),
+            ([first], [first], "9.9.9", "inventory version"),
+        )
+        for listed, packaged, version, error in cases:
+            with self.subTest(listed=listed, packaged=packaged, version=version):
+                self.write_source_archive(listed=listed, packaged=packaged, version=version)
+                with self.assertRaisesRegex(ValueError, error):
+                    verifier.verify(self.root, self.VERSION)
+        self.write_source_archive(listed=[first, second], packaged=[second, first])
+        self.assertEqual(len(verifier.verify(self.root, self.VERSION)), 4)
 
     def refresh_manifest(self):
         self.manifest = self.root / "SHA256SUMS.txt"
@@ -253,12 +283,8 @@ class ReleaseAssetVerificationTests(unittest.TestCase):
             verifier.verify(self.root, self.VERSION)
 
     def test_rejects_tar_without_source_packages(self):
-        with tarfile.open(self.sources, "w") as archive:
-            info = tarfile.TarInfo("pkg/FrameTrellis-1.4.0-windows-x64-sources.json")
-            info.size = 0
-            archive.addfile(info, io.BytesIO())
-        self.refresh_manifest()
-        with self.assertRaisesRegex(ValueError, "missing source packages"):
+        self.write_source_archive(packaged=[])
+        with self.assertRaisesRegex(ValueError, "missing="):
             verifier.verify(self.root, self.VERSION)
 
     def test_rejects_tar_path_traversal(self):

@@ -4,17 +4,23 @@
 #include "rendering/export_settings.h"
 #include "rendering/render_job.h"
 #include "rendering/render_protocol.h"
+#include "rendering/rendered_mp4_count.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QtEndian>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <limits>
+#include <thread>
 #include <utility>
 
 using namespace ft;
@@ -63,6 +69,47 @@ private slots:
         QFile f(m_mediaPath);
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write("placeholder");
+    }
+
+    void independentlyVerifiesRenderedVideoSampleCount()
+    {
+        const auto box = [](const char* type, const QByteArray& payload) {
+            QByteArray bytes(4, '\0');
+            qToBigEndian(static_cast<quint32>(payload.size() + 8), bytes.data());
+            return bytes + QByteArray(type, 4) + payload;
+        };
+        const auto track = [&](const char* handler, quint32 samples) {
+            QByteArray stsz(12, '\0');
+            qToBigEndian(quint32{128}, stsz.data() + 4);
+            qToBigEndian(samples, stsz.data() + 8);
+            const auto hdlr = box("hdlr", QByteArray(8, '\0') + QByteArray(handler, 4));
+            const auto minf = box("minf", box("stbl", box("stsz", stsz)));
+            return box("trak", box("mdia", hdlr + minf));
+        };
+        const auto verify = [](const QByteArray& bytes, std::uint64_t expected) {
+            const auto size = static_cast<std::uint64_t>(bytes.size());
+            const auto count = renderedMp4VideoSamples(
+                size, [&](std::uint64_t at, unsigned char* out, unsigned length) {
+                    if (at > size || length > size - at) {
+                        return false;
+                    }
+                    std::memcpy(out, bytes.constData() + at, length);
+                    return true;
+                });
+            return renderedMp4CountMatches(count, expected);
+        };
+        const auto audio = track("soun", 20);
+        const auto video = track("vide", 10);
+        const auto movie = box("moov", audio + video);
+        QVERIFY(verify(movie, 10));
+        QVERIFY(!verify(box("moov", audio + track("vide", 9)), 10));
+        QVERIFY(verify(box("moov", track("vide", 1)), 1));
+        QVERIFY(!verify(movie.chopped(1), 10));
+        QVERIFY(!verify(box("moov", audio), 10));
+        QVERIFY(!verify(box("moov", video + video), 10));
+        QVERIFY(!verify(movie + box("moof", {}), 10));
+        QVERIFY(!verify(box("moov", video + box("mvex", {})), 10));
+        QVERIFY(!verify(movie, 0));
     }
 
     void validSettingsPass()
@@ -247,8 +294,7 @@ private slots:
         QCOMPARE(existing.readAll(), QByteArray("finished-new"));
         existing.close();
 
-        // Ordinary single-item exports retain their deliberately different
-        // overwrite-after-success policy.
+        // An explicitly confirmed overwrite still replaces a complete output.
         QFile replacement(from);
         QVERIFY(replacement.open(QIODevice::WriteOnly));
         QCOMPARE(replacement.write("single"), qint64{6});
@@ -279,6 +325,48 @@ private slots:
         QVERIFY(!reserveRenderedFile(QStringLiteral("relative.part.mp4")));
         QVERIFY(!reserveRenderedFile(m_dir.path()));
         QVERIFY(!reserveRenderedFile(m_dir.filePath(QStringLiteral("absent/sub.part.mp4"))));
+    }
+
+    void concurrentNoReplaceExportsPublishExactlyOneCompleteFile()
+    {
+        const QString destination = m_dir.filePath(QStringLiteral("concurrent-\u03b2.mp4"));
+        const std::array partials{m_dir.filePath(QStringLiteral("concurrent-a.part.mp4")),
+                                  m_dir.filePath(QStringLiteral("concurrent-b.part.mp4"))};
+        const std::array payloads{QByteArray("first complete MP4"),
+                                  QByteArray("second complete MP4")};
+        for (size_t i = 0; i < partials.size(); ++i) {
+            QVERIFY(reserveRenderedFile(partials[i]));
+            QFile file(partials[i]);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(payloads[i]), payloads[i].size());
+        }
+
+        QSemaphore ready;
+        QSemaphore go;
+        std::array<Status, 2> results;
+        const auto publish = [&](size_t index) {
+            ready.release();
+            go.acquire();
+            results[index] = publishRenderedFile(partials[index], destination, false);
+        };
+        std::thread first(publish, size_t{0});
+        std::thread second(publish, size_t{1});
+        ready.acquire(2);
+        go.release(2);
+        first.join();
+        second.join();
+
+        QVERIFY(results[0].ok() != results[1].ok());
+        const size_t winner = results[0] ? 0 : 1;
+        const size_t loser = 1 - winner;
+        QCOMPARE(results[loser].error().code, ErrorCode::Conflict);
+        QFile final(destination);
+        QVERIFY(final.open(QIODevice::ReadOnly));
+        QCOMPARE(final.readAll(), payloads[winner]);
+        QVERIFY(!QFileInfo::exists(partials[winner]));
+        QFile rejected(partials[loser]);
+        QVERIFY(rejected.open(QIODevice::ReadOnly));
+        QCOMPARE(rejected.readAll(), payloads[loser]);
     }
 
     void publicationRejectsEmptyMissingAndCrossDirectoryOutputs()

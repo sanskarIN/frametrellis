@@ -93,6 +93,74 @@ private slots:
         project.removeOwnAutosave();
     }
 
+    void singleExportRefusesLateDestinationUnlessExplicitlyConfirmed()
+    {
+        ProjectSettings profile;
+        profile.width = 320;
+        profile.height = 180;
+        profile.frameRate = FrameRate::integer(25);
+        Project original = Project::createNew(QStringLiteral("Overwrite consent"), profile);
+        const auto asset = media::createAsset(testing::makeStill(
+            m_dir.path(), QStringLiteral("overwrite-consent.png"), Qt::green, QSize(320, 180)));
+        QVERIFY(asset);
+        QVERIFY(original.addAsset(*asset));
+        Clip clip;
+        clip.id = createId();
+        clip.assetId = asset->id;
+        clip.duration = 25;
+        QVERIFY(original.timeline().insertClip(original.timeline().tracks()[0].id, clip,
+                                               original.sourceLookup()));
+        const QString projectPath = m_dir.filePath(QStringLiteral("overwrite-consent.ftproj"));
+        QVERIFY(project_format::saveToFile(original, projectPath));
+
+        ui::ProjectController project;
+        QVERIFY(project.openProject(projectPath));
+        ui::ExportController exporter(&project, QStringLiteral(FT_RENDER_HELPER));
+        const QString output = m_dir.filePath(QStringLiteral("overwrite-consent.mp4"));
+        const QByteArray existing("A file created by another writer");
+        const QVariantMap options{{QStringLiteral("presetId"), QStringLiteral("draft")},
+                                  {QStringLiteral("outputPath"), output},
+                                  {QStringLiteral("speedPreset"), QStringLiteral("ultrafast")},
+                                  {QStringLiteral("includeAudio"), false}};
+        QVERIFY(!QFileInfo::exists(output));
+        QCOMPARE(exporter.validate(options), QString());
+
+        bool attempted = false;
+        bool created = false;
+        const auto racingWriter =
+            connect(&exporter, &ui::ExportController::stateChanged, &exporter, [&] {
+                // Starting is emitted after editor validation but before launching the helper.
+                if (!attempted && exporter.state() == QLatin1String("starting")) {
+                    attempted = true;
+                    QFile file(output);
+                    created = file.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+                              file.write(existing) == existing.size() && file.flush();
+                }
+            });
+        QSignalSpy finished(&exporter, &ui::ExportController::finished);
+        QVERIFY(exporter.start(options));
+        disconnect(racingWriter);
+        QVERIFY(created);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 60'000);
+        QVERIFY(!finished.first().at(0).toBool());
+        QVERIFY(exporter.errorMessage().contains(QStringLiteral("already exists")));
+        QFile file(output);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), existing);
+        file.close();
+
+        // Retry through the explicit path used by the Replace button. This
+        // must still publish a real MP4, not simply refuse all overwrites.
+        finished.clear();
+        QVERIFY(exporter.startReplacing(options));
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 60'000);
+        QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+        const auto result = media::probeMedia(output);
+        QVERIFY(result);
+        QVERIFY(result->hasVideo);
+        project.removeOwnAutosave();
+    }
+
     void malformedQualityInputCannotSilentlyEnableLosslessExport()
     {
         ProjectSettings profile;

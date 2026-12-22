@@ -14,6 +14,12 @@ ApplicationWindow {
     required property AppController app
     property bool allowClose: false
     property var pendingAction: null
+    property bool offerRecoveryAfterError: false
+
+    function offerNextRecovery() {
+        if (app.project.recovery.autosavePath)
+            recoveryDialog.open()
+    }
     // Single-key editing shortcuts are disabled while a dialog is open, so that keys such as
     // Space, Delete or the arrows act on the dialog instead of the timeline.
     readonly property bool dialogOpen: newDialog.visible || renameProjectDialog.visible || titleDialog.visible || exportDialog.visible || aboutDialog.visible
@@ -982,7 +988,16 @@ ApplicationWindow {
         onImportRequested: importDialog.open()
         onWhatsNewRequested: whatsNewDialog.open()
     }
-    MessageBox { id: messageBox }
+    MessageBox {
+        id: messageBox
+        objectName: "messageBox"
+        onClosed: {
+            if (window.offerRecoveryAfterError) {
+                window.offerRecoveryAfterError = false
+                Qt.callLater(window.offerNextRecovery)
+            }
+        }
+    }
 
     ConfirmDialog {
         id: unsavedDialog
@@ -1001,12 +1016,19 @@ ApplicationWindow {
     }
     ConfirmDialog {
         id: recoveryDialog
+        objectName: "recoveryDialog"
         title: qsTr("Recover unsaved work?")
         message: qsTr("FrameTrellis closed unexpectedly while “%1” had unsaved changes. An automatic backup from %2 is available.")
                  .arg(window.app.project.recovery.name || qsTr("a project")).arg(window.app.project.recovery.savedAt || "")
         acceptText: qsTr("Recover")
         discardText: qsTr("Discard backup")
-        onSaveRequested: window.app.project.recoverAutosave()
-        onDiscardRequested: window.app.project.discardAutosave()
+        onSaveRequested: {
+            window.offerRecoveryAfterError = !window.app.project.recoverAutosave()
+                                            && !!window.app.project.recovery.autosavePath
+        }
+        onDiscardRequested: {
+            window.app.project.discardAutosave()
+            Qt.callLater(window.offerNextRecovery)
+        }
     }
 }

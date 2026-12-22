@@ -20,6 +20,7 @@
 #include <QClipboard>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -168,6 +169,66 @@ private slots:
             qWarning() << e.toString();
         }
         QVERIFY2(m_qmlWarnings.isEmpty(), "QML produced warnings while loading");
+    }
+
+    void cleanQuitRespectsAutosaveOwnership_data()
+    {
+        QTest::addColumn<bool>("ownsSnapshot");
+        QTest::addColumn<bool>("keepAutosave");
+        QTest::newRow("retire-owned") << true << false;
+        QTest::newRow("keep-owned") << true << true;
+        QTest::newRow("keep-previous-session") << false << false;
+    }
+
+    void cleanQuitRespectsAutosaveOwnership()
+    {
+        QFETCH(bool, ownsSnapshot);
+        QFETCH(bool, keepAutosave);
+        const Project saved = Project::createNew(QStringLiteral("Saved edit"), {});
+        const QString path = m_dir.filePath(saved.id() + QStringLiteral(".ftproj"));
+        QVERIFY(project_format::saveToFile(saved, path));
+        const QDir dir(ui::ProjectController::autosaveDirectory());
+        const QString backup = dir.filePath(saved.id() + QStringLiteral(".ftproj"));
+        const QString metadata = backup + QStringLiteral(".json");
+        const auto cleanup = qScopeGuard([&] {
+            QFile::remove(backup);
+            QFile::remove(metadata);
+        });
+        const auto contents = [](const QString& filePath) {
+            QFile file(filePath);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+        };
+
+        const Status engineStatus = engine::MltRuntime::initialize();
+        QVERIFY(engineStatus);
+        if (!ownsSnapshot) {
+            ui::ProjectController previous;
+            QVERIFY(previous.openProject(path));
+            QVERIFY(previous.renameProject(QStringLiteral("Prior unsaved edit")));
+            previous.autosave();
+        }
+        ui::AppController app(engineStatus, QStringLiteral(FT_RENDER_HELPER));
+        QVERIFY(app.project()->openProject(path));
+        if (ownsSnapshot) {
+            QVERIFY(app.project()->renameProject(QStringLiteral("Current unsaved edit")));
+            app.project()->autosave();
+        }
+        const auto bodyBytes = contents(backup);
+        const auto metadataBytes = contents(metadata);
+        QVERIFY(!bodyBytes.isEmpty());
+        QVERIFY(!metadataBytes.isEmpty());
+
+        app.prepareQuit(keepAutosave);
+        if (ownsSnapshot && !keepAutosave) {
+            QVERIFY(!QFileInfo::exists(backup));
+            QVERIFY(!QFileInfo::exists(metadata));
+        } else {
+            QCOMPARE(contents(backup), bodyBytes);
+            QCOMPARE(contents(metadata), metadataBytes);
+        }
+        const auto reloaded = project_format::loadFromFile(path);
+        QVERIFY(reloaded);
+        QCOMPARE(reloaded->name(), QStringLiteral("Saved edit"));
     }
 
     void firstRunGuideIsShownAndDismissable()
@@ -4927,7 +4988,10 @@ private slots:
                                        {QStringLiteral("frameRate"), fps}};
             QCOMPARE(m_app->exporter()->validate(settings), QString());
             QSignalSpy finished(m_app->exporter(), &ui::ExportController::finished);
-            QVERIFY(m_app->exporter()->start(settings));
+            const bool started = QFileInfo::exists(destination)
+                                     ? m_app->exporter()->startReplacing(settings)
+                                     : m_app->exporter()->start(settings);
+            QVERIFY(started);
             m_app->project()->autosave(); // exercise recovery serialization during rendering
             QVERIFY(finished.count() > 0 || finished.wait(60'000));
             QVERIFY2(finished.first().at(0).toBool(),

@@ -10,11 +10,18 @@
   30 ms in the UI and then rebuilt into a new tractor; source producers are cached per asset and
   track, so rebuilding does not reopen files.
 * **Clock.** With an audio device (SDL 2 in push mode), the engine keeps about 120 ms of audio
-  queued and shows each picture when its audio starts playing. Without one, frames are paced by
-  a monotonic clock; if rendering falls far behind, the clock resets instead of racing to catch up.
+  queued and shows each picture when its audio starts playing. At natural sequence end, the
+  worker waits for the final queued samples instead of immediately discarding them. Controls can
+  interrupt the wait. A seek or pause discards the old samples; queue-preserving controls do not
+  extend the bounded drain deadline. A monitor-only resize does not replay the decoded final
+  frame or append its audio a second time. Without audio, frames are paced by a monotonic clock;
+  if rendering falls far behind, the clock resets instead of racing to catch up.
 * **No backlog.** Seeks are coalesced (only the latest pending seek is kept) and the UI receives
   only the most recent frame through a single pending notification, so scrubbing or a slow
-  repaint cannot pile up work.
+  repaint cannot pile up work. While paused, repeat requests for the same timeline frame reuse
+  the last successful picture rather than seeking and decoding it again. A project/profile
+  rebuild or entering play invalidates that one-picture cache; the generation check still
+  applies to every request, even a cache hit.
 * **Current requests win.** Picture-affecting commands advance a generation under the command
   lock. The worker tags frames with the applied generation; publication and GUI delivery both
   reject superseded frames. An older queued picture cannot reverse a newer seek or display a

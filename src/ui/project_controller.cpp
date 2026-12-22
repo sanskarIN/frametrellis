@@ -9,6 +9,7 @@
 #include "project/project_serializer.h"
 #include "project/timeline_review.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
@@ -17,6 +18,9 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QUuid>
+
+#include <utility>
 
 namespace ft::ui {
 
@@ -24,6 +28,49 @@ namespace {
 constexpr int kMaxRecent = 10;
 constexpr int kAutosaveIntervalMs = 60'000;
 const QString kRecentKey = QStringLiteral("project/recent");
+
+QString autosaveKey(const QString& path)
+{
+    const QString cleanPath = QDir::cleanPath(path);
+#ifdef Q_OS_WIN
+    return cleanPath.toCaseFolded();
+#else
+    return cleanPath;
+#endif
+}
+
+bool matchesAutosaveMetadata(const QString& path, const QByteArray& expected)
+{
+    const QFileInfo info(path);
+    QFile file(path);
+    return info.isFile() && !info.isSymLink() && info.size() == expected.size() &&
+           file.open(QIODevice::ReadOnly) && file.read(expected.size() + 1) == expected &&
+           file.error() == QFileDevice::NoError;
+}
+
+QByteArray autosaveDigest(const QString& path)
+{
+    const QFileInfo info(path);
+    QFile file(path);
+    if (!info.isFile() || info.isSymLink() || info.size() > project_format::kMaxDocumentBytes ||
+        !file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    qint64 total = 0;
+    char data[64 * 1024];
+    while (true) {
+        const qint64 count = file.read(data, sizeof(data));
+        if (count < 0 || total + count > project_format::kMaxDocumentBytes) {
+            return {};
+        }
+        if (count == 0) {
+            return hash.result();
+        }
+        total += count;
+        hash.addData(QByteArrayView(data, count));
+    }
+}
 
 // Quote CSV cells per RFC 4180 and neutralize leading spreadsheet formula syntax
 // for untrusted names, paths and identifiers. Quotes alone do not prevent execution.
@@ -75,19 +122,38 @@ QString ProjectController::autosaveDirectory()
            QStringLiteral("/autosave");
 }
 
-QString ProjectController::autosavePath() const
+QString ProjectController::canonicalAutosavePath() const
 {
     return QDir(autosaveDirectory()).filePath(project().id() + QStringLiteral(".ftproj"));
 }
 
+QString ProjectController::autosavePath() const
+{
+    if (!m_activeRecoveryAutosave.isEmpty()) {
+        return m_activeRecoveryAutosave;
+    }
+    QString canonical = canonicalAutosavePath();
+    if (!m_skippedAutosaves.contains(autosaveKey(canonical))) {
+        return canonical;
+    }
+    // Recovering a renamed copy of this project must not replace the failed
+    // canonical backup. Timer writes and save cleanup use this same private path.
+    return QDir(autosaveDirectory())
+        .filePath(project().id() + QStringLiteral("-recovered-") + m_recoverySessionId +
+                  QStringLiteral(".ftproj"));
+}
+
 void ProjectController::adopt(std::unique_ptr<ProjectDocument> document,
-                              bool preserveMatchingAutosave)
+                              bool preserveMatchingAutosave, const QString& activeRecoveryAutosave)
 {
     if (m_document &&
         (!preserveMatchingAutosave || m_document->project().id() != document->project().id())) {
-        removeOwnAutosave();
+        retireSessionAutosave();
     }
+    m_autosaveReceipt = {};
     m_document = std::move(document);
+    m_reportedAutosaveCollision = false;
+    m_activeRecoveryAutosave = activeRecoveryAutosave;
     connect(m_document.get(), &ProjectDocument::changed, this, [this](const ChangeSet& changes) {
         if (changes.settings) {
             emit settingsChanged();
@@ -285,8 +351,11 @@ bool ProjectController::restoreCheckpoint(const QString& projectId, const QStrin
     document->refreshMediaStatus();
     document->markModified();
     const QString originalPath = m_document->filePath();
-    // Retain same-ID recovery state until replacement autosave is committed.
-    adopt(std::move(document), true);
+    // This is a same-ID replacement, not a newly opened project. A recovered
+    // alternate must remain active here, even after a restart that no longer
+    // records the failed canonical path in m_skippedAutosaves.
+    const QString activeRecoveryAutosave = m_activeRecoveryAutosave;
+    adopt(std::move(document), true, activeRecoveryAutosave);
     if (!writeAutosave(originalPath)) {
         emit statusMessage(QStringLiteral("Opened checkpoint, but recovery could not be refreshed. "
                                           "Save As to keep this work."));
@@ -336,7 +405,7 @@ bool ProjectController::saveAs(const QString& pathOrUrl)
         reportError(QStringLiteral("Could not save the project"), saved.error());
         return false;
     }
-    removeOwnAutosave();
+    retireSessionAutosave();
     addRecent(path);
     emit statusMessage(QStringLiteral("Saved %1.").arg(QFileInfo(path).fileName()));
     return true;
@@ -444,6 +513,8 @@ void ProjectController::undo()
 {
     if (const Status done = m_document->undo(); !done) {
         emit statusMessage(done.error().message);
+    } else if (!m_document->isModified()) {
+        retireSessionAutosave();
     }
 }
 
@@ -451,6 +522,8 @@ void ProjectController::redo()
 {
     if (const Status done = m_document->redo(); !done) {
         emit statusMessage(done.error().message);
+    } else if (!m_document->isModified()) {
+        retireSessionAutosave();
     }
 }
 
@@ -504,6 +577,24 @@ void ProjectController::clearRecentProjects()
 
 void ProjectController::autosave()
 {
+    if (!m_document || !m_document->isModified()) {
+        return;
+    }
+    const QString path = autosavePath();
+    const QFileInfo body(path);
+    const QFileInfo sidecar(path + QStringLiteral(".json"));
+    const bool occupied =
+        body.exists() || body.isSymLink() || sidecar.exists() || sidecar.isSymLink();
+    if (occupied && !ownsAutosave(path, m_autosaveReceipt)) {
+        if (!std::exchange(m_reportedAutosaveCollision, true)) {
+            emit statusMessage(QStringLiteral("Autosave paused to preserve an existing backup. "
+                                              "Save your project to keep these edits."));
+        }
+        return;
+    }
+    m_reportedAutosaveCollision = false;
+    // Explicitly selected recovery and checkpoint restores have their own
+    // refresh path. This check protects ordinary unattended timer writes.
     (void)writeAutosave();
 }
 
@@ -516,10 +607,15 @@ bool ProjectController::writeAutosave(const QString& originalPath)
         qCWarning(lcUi) << "Could not create autosave directory";
         return false;
     }
-    if (const Status saved = m_document->saveCopy(autosavePath()); !saved) {
+    const QString path = autosavePath();
+    QByteArray digest;
+    if (const Status saved = m_document->saveCopy(path, &digest); !saved) {
         qCWarning(lcUi) << "Autosave failed:" << saved.error().toString();
         return false;
     }
+    // Publishing only the document is not a complete receipt. Never retire it
+    // on an undo/redo unless this autosave also publishes its own metadata.
+    m_autosaveReceipt = {};
     QString sourcePath = m_document->filePath();
     if (sourcePath.isEmpty()) {
         sourcePath = originalPath;
@@ -544,8 +640,9 @@ bool ProjectController::writeAutosave(const QString& originalPath)
     QJsonObject meta{
         {QStringLiteral("originalPath"), sourcePath},
         {QStringLiteral("name"), project().name()},
-        {QStringLiteral("savedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
-    const QString metadataPath = autosavePath() + QStringLiteral(".json");
+        {QStringLiteral("savedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+        {QStringLiteral("writeId"), createId()}};
+    const QString metadataPath = path + QStringLiteral(".json");
     const QFileInfo metadataInfo(metadataPath);
     if (metadataInfo.isSymLink() || (metadataInfo.exists() && !metadataInfo.isFile())) {
         qCWarning(lcUi) << "Invalid autosave metadata destination";
@@ -557,31 +654,63 @@ bool ProjectController::writeAutosave(const QString& originalPath)
         qCWarning(lcUi) << "Autosave metadata could not be committed:" << file.errorString();
         return false;
     }
-    qCDebug(lcUi) << "Autosaved to" << autosavePath();
+    m_autosaveReceipt = {path, std::move(digest), bytes};
+    qCDebug(lcUi) << "Autosaved to" << path;
     return true;
+}
+
+bool ProjectController::ownsAutosave(const QString& path, const AutosaveReceipt& receipt)
+{
+    return !receipt.path.isEmpty() && receipt.path == path && !receipt.projectDigest.isEmpty() &&
+           matchesAutosaveMetadata(path + QStringLiteral(".json"), receipt.metadata) &&
+           autosaveDigest(path) == receipt.projectDigest;
+}
+
+void ProjectController::retireSessionAutosave()
+{
+    // Opening a saved project with this ID does not establish ownership of a
+    // crash backup. Save and document replacement may only retire our receipt.
+    const AutosaveReceipt receipt = std::exchange(m_autosaveReceipt, AutosaveReceipt{});
+    if (!ownsAutosave(autosavePath(), receipt)) {
+        return;
+    }
+    const QString metadataPath = receipt.path + QStringLiteral(".json");
+    if (!QFile::remove(receipt.path)) {
+        qCWarning(lcUi) << "Could not retire the stale autosave" << receipt.path;
+        return;
+    }
+    if (matchesAutosaveMetadata(metadataPath, receipt.metadata)) {
+        QFile::remove(metadataPath);
+    }
 }
 
 void ProjectController::removeOwnAutosave()
 {
-    if (!m_document) {
-        return;
-    }
-    QFile::remove(autosavePath());
-    QFile::remove(autosavePath() + QStringLiteral(".json"));
+    retireSessionAutosave();
 }
 
 void ProjectController::scanAutosaves()
 {
     m_recovery.clear();
     QDirIterator it(autosaveDirectory(), {QStringLiteral("*.ftproj")}, QDir::Files);
-    QDateTime newest;
+    QFileInfo newest;
+    const QString activeKey = autosaveKey(autosavePath());
     while (it.hasNext()) {
-        const QString path = it.next();
-        const QFileInfo candidate(path);
-        if (path == autosavePath() || candidate.isSymLink() || !candidate.isFile() ||
-            candidate.size() <= 0 || candidate.size() > project_format::kMaxDocumentBytes) {
+        const QFileInfo candidate(it.next());
+        const QString key = autosaveKey(candidate.filePath());
+        if (key == activeKey || m_skippedAutosaves.contains(key) || candidate.isSymLink() ||
+            !candidate.isFile() || candidate.size() <= 0 ||
+            candidate.size() > project_format::kMaxDocumentBytes) {
             continue;
         }
+        if (newest.filePath().isEmpty() || candidate.lastModified() > newest.lastModified() ||
+            (candidate.lastModified() == newest.lastModified() &&
+             candidate.filePath() < newest.filePath())) {
+            newest = candidate;
+        }
+    }
+    if (!newest.filePath().isEmpty()) {
+        const QString path = newest.filePath();
         const QFileInfo metaInfo(path + QStringLiteral(".json"));
         QFile metaFile(metaInfo.absoluteFilePath());
         QJsonObject meta;
@@ -593,16 +722,12 @@ void ProjectController::scanAutosaves()
                 meta = QJsonDocument::fromJson(bytes).object();
             }
         }
-        const QDateTime savedAt = QFileInfo(path).lastModified();
-        if (!newest.isValid() || savedAt > newest) {
-            newest = savedAt;
-            m_recovery = QVariantMap{
-                {QStringLiteral("autosavePath"), path},
-                {QStringLiteral("originalPath"),
-                 meta.value(QStringLiteral("originalPath")).toString()},
-                {QStringLiteral("name"), meta.value(QStringLiteral("name")).toString()},
-                {QStringLiteral("savedAt"), QLocale().toString(savedAt, QLocale::ShortFormat)}};
-        }
+        m_recovery = QVariantMap{
+            {QStringLiteral("autosavePath"), path},
+            {QStringLiteral("originalPath"), meta.value(QStringLiteral("originalPath")).toString()},
+            {QStringLiteral("name"), meta.value(QStringLiteral("name")).toString()},
+            {QStringLiteral("savedAt"),
+             QLocale().toString(newest.lastModified(), QLocale::ShortFormat)}};
     }
     emit recoveryChanged();
 }
@@ -615,7 +740,15 @@ bool ProjectController::recoverAutosave()
     }
     Result<Project> project = project_format::loadFromFile(autosaveFile);
     if (!project) {
-        reportError(QStringLiteral("The recovered project could not be opened"), project.error());
+        m_skippedAutosaves.insert(autosaveKey(autosaveFile));
+        scanAutosaves();
+        const Error& reason = project.error();
+        reportError(
+            QStringLiteral("The recovered project could not be opened"),
+            makeError(reason.code,
+                      reason.message + QStringLiteral("\n\nThe backup was left untouched: %1")
+                                           .arg(QDir::toNativeSeparators(autosaveFile)),
+                      reason.detail));
         return false;
     }
     // The recovered document starts unsaved: "Save" asks for a file name and "Save As" may
@@ -624,16 +757,27 @@ bool ProjectController::recoverAutosave()
     document->refreshMediaStatus();
     document->markModified();
     const QString originalPath = m_recovery.value(QStringLiteral("originalPath")).toString();
-    adopt(std::move(document), true);
+    // A second crash can leave the alternate snapshot newer than the failed
+    // canonical one. Reuse the selected alternate across launches rather than
+    // promoting it over canonical evidence that this launch has not examined.
+    const QString name = QFileInfo(autosaveFile).completeBaseName();
+    const QString alternatePrefix = document->project().id() + QStringLiteral("-recovered-");
+    const QString suffix = name.mid(alternatePrefix.size());
+    const QUuid session = QUuid::fromString(suffix);
+    const bool isGeneratedAlternate = name.startsWith(alternatePrefix) && !session.isNull() &&
+                                      session.toString(QUuid::WithoutBraces) == suffix;
+    adopt(std::move(document), true, isGeneratedAlternate ? autosaveFile : QString{});
     // A recovered document normally retains the same project ID and therefore the
     // *same* autosave path. Do not delete that file before the user saves: a second
     // crash immediately after recovery would otherwise lose the only backup.
     // saveCopy() uses QSaveFile, so an unsuccessful refresh leaves the old copy intact.
     const QString refreshedPath = autosavePath();
+    const bool usingCanonical = autosaveKey(refreshedPath) == autosaveKey(canonicalAutosavePath());
     const bool refreshed = writeAutosave(originalPath);
     // A pre-existing directory or stale file at the canonical path is not
-    // evidence of successful replacement. Preserve the source on failure.
-    if (refreshed && QDir::cleanPath(refreshedPath) != QDir::cleanPath(autosaveFile)) {
+    // evidence of successful replacement. Preserve the source on failure or
+    // if the failed canonical file has forced us into an alternate session path.
+    if (refreshed && usingCanonical && autosaveKey(refreshedPath) != autosaveKey(autosaveFile)) {
         QFile::remove(autosaveFile);
         QFile::remove(autosaveFile + QStringLiteral(".json"));
     }
@@ -647,8 +791,14 @@ void ProjectController::discardAutosave()
 {
     const QString autosaveFile = m_recovery.value(QStringLiteral("autosavePath")).toString();
     if (!autosaveFile.isEmpty()) {
-        QFile::remove(autosaveFile);
-        QFile::remove(autosaveFile + QStringLiteral(".json"));
+        if (QFile::remove(autosaveFile)) {
+            QFile::remove(autosaveFile + QStringLiteral(".json"));
+        } else {
+            // Do not loop back to a backup we could not remove or remove its metadata alone.
+            m_skippedAutosaves.insert(autosaveKey(autosaveFile));
+            emit statusMessage(
+                QStringLiteral("Could not discard the backup. It was left in place."));
+        }
     }
     scanAutosaves();
 }

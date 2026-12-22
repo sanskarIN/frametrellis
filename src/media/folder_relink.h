@@ -22,6 +22,7 @@ struct FolderRelinkScan
     int ambiguous = 0;
     int probeFailed = 0;
     int wrongKind = 0;
+    int changedWhileProbing = 0;
     int skippedTruncated = 0; ///< incomplete scans cannot prove filename uniqueness
     bool truncated = false;
 };
@@ -32,5 +33,9 @@ struct FolderRelinkScan
 /// in either direction remain ambiguous; a new path is never guessed or chosen by directory order.
 Result<FolderRelinkScan> discoverRelinkCandidates(const QString& directory,
                                                   const std::vector<MediaAsset>& missingAssets);
+
+/// Recheck a freshly probed candidate before committing it. This is a bounded
+/// size and modification-time comparison, not a file handle or content proof.
+[[nodiscard]] bool folderRelinkProbeStillMatches(const MediaAsset& candidate);
 
 } // namespace ft::media

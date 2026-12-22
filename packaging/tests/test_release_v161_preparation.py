@@ -15,6 +15,7 @@ VERSION_TOOL = ROOT / "packaging" / "release_version.py"
 PREPARE = ROOT / ".github" / "workflows" / "release.yml"
 LEGACY = ROOT / ".github" / "workflows" / "release-assets.yml"
 APPROVAL = "PREPARE-v1.6.1-WINDOWS-X64-SOURCE-BUILDS"
+APPROVAL_162 = "PREPARE-v1.6.2-WINDOWS-X64-SOURCE-BUILDS"
 SHA = "a" * 40
 OTHER = "b" * 40
 
@@ -67,10 +68,51 @@ class V161PreparationTests(unittest.TestCase):
         self.assertNotIn(APPROVAL, notes)
 
 
+class V162PreparationTests(unittest.TestCase):
+    def test_scope_requires_exact_stable_version_and_approval(self):
+        flag = "--v162-source-build-assets"
+        phrase = "--v162-preparation-approval"
+        good = (flag, phrase, APPROVAL_162)
+        run = version_cli("v1.6.2", "1.6.2", good)
+        run.check_returncode()
+        self.assertIn("prerelease=false", run.stdout.splitlines())
+        self.assertIn("tag=v1.6.2", run.stdout.splitlines())
+        for tag, project, flags in (
+            ("v1.6.2", "1.6.2", (flag,)),
+            ("v1.6.2", "1.6.2", (flag, phrase, APPROVAL)),
+            ("v1.6.2", "1.6.2", (flag, phrase, APPROVAL_162 + " ")),
+            ("v1.6.2", "1.6.2", (phrase, APPROVAL_162)),
+            ("v1.6.2", "1.6.2", ("--windows-only-assets",)),
+            ("v1.6.2-rc.1", "1.6.2", good),
+            ("v1.6.1", "1.6.1", good),
+            ("v1.6.2", "1.6.1", good),
+        ):
+            with self.subTest(tag=tag, project=project, flags=flags):
+                run = version_cli(tag, project, flags)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stdout, "")
+
+    def test_offline_preparation_cannot_auto_attach(self):
+        prepare = PREPARE.read_text(encoding="utf-8")
+        self.assertNotIn("contents: write", prepare)
+        self.assertNotIn("gh release ", prepare)
+        self.assertNotIn("git push", prepare)
+        self.assertIn("env.RELEASE_VERSION == '1.6.2'", prepare)
+        self.assertIn("tag_name != 'v1.6.2'", LEGACY.read_text(encoding="utf-8"))
+        notes = (ROOT / "docs/releases/v1.6.2.md").read_text(encoding="utf-8")
+        self.assertNotIn("OWNER-APPROVED", notes)
+        self.assertNotIn(APPROVAL_162, notes)
+
+
 @unittest.skipUnless(os.name == "posix" and shutil.which("bash") and shutil.which("jq"),
                      "requires Ubuntu-style Actions shell and jq")
 class V161PreparationShellTests(unittest.TestCase):
-    def run_shell(self, overrides=None):
+    version = "1.6.1"
+    source_input = "V161_SOURCE_SHA"
+    approval_input = "V161_PREPARATION_APPROVAL"
+    approval = APPROVAL
+
+    def run_shell(self, overrides=None, notes=None):
         workflow = PREPARE.read_text(encoding="utf-8")
         start = workflow.index("        run: |", workflow.index("      - id: version"))
         end = workflow.index("\n  packages:", start)
@@ -91,6 +133,20 @@ class V161PreparationShellTests(unittest.TestCase):
                 path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + command + "\n",
                                 encoding="utf-8")
                 path.chmod(0o700)
+            # Isolate each historical version from the current CMake declaration.
+            (scratch / "CMakeLists.txt").write_text(
+                f"project(FrameTrellis VERSION {self.version})\n", encoding="utf-8",
+            )
+            (scratch / "packaging").mkdir()
+            shutil.copyfile(VERSION_TOOL, scratch / "packaging/release_version.py")
+            if notes != "missing":
+                name = f"docs/releases/v{self.version}.md"
+                release_notes = scratch / name
+                release_notes.parent.mkdir(parents=True)
+                if notes is None:
+                    shutil.copyfile(ROOT / name, release_notes)
+                else:
+                    release_notes.write_text(notes, encoding="utf-8")
             out = scratch / "output"
             env = os.environ.copy()
             env.update(
@@ -102,15 +158,18 @@ class V161PreparationShellTests(unittest.TestCase):
                 GITHUB_ACTOR="sanskarIN",
                 GITHUB_TRIGGERING_ACTOR="sanskarIN",
                 GITHUB_SHA=SHA,
-                V161_SOURCE_SHA=SHA,
-                V161_PREPARATION_APPROVAL=APPROVAL,
+                V161_SOURCE_SHA="",
+                V161_PREPARATION_APPROVAL="",
+                V162_SOURCE_SHA="",
+                V162_PREPARATION_APPROVAL="",
                 MOCK_HEAD=SHA,
                 MOCK_MAIN=SHA,
                 MOCK_PROTECTION="true",
             )
+            env.update({self.source_input: SHA, self.approval_input: self.approval})
             env.update(overrides or {})
             run = subprocess.run(
-                ["bash", "-c", shell], cwd=ROOT, env=env,
+                ["bash", "-c", shell], cwd=scratch, env=env,
                 capture_output=True, text=True, check=False,
             )
             return run, out.read_text(encoding="utf-8") if out.exists() else ""
@@ -119,7 +178,8 @@ class V161PreparationShellTests(unittest.TestCase):
         run, output = self.run_shell()
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(output.splitlines(), [
-            "tag=v1.6.1", "version=1.6.1", "package_version=1.6.1", "prerelease=false",
+            f"tag=v{self.version}", f"version={self.version}",
+            f"package_version={self.version}", "prerelease=false",
         ])
 
     def test_push_does_not_prepare(self):
@@ -129,8 +189,9 @@ class V161PreparationShellTests(unittest.TestCase):
 
     def test_dispatch_refuses_missing_approval_or_source_provenance(self):
         cases = (
-            ("V161_PREPARATION_APPROVAL", ""),
-            ("V161_SOURCE_SHA", OTHER),
+            (self.approval_input, ""),
+            (self.source_input, OTHER),
+            (self.source_input, "not-a-sha"),
             ("GITHUB_SHA", OTHER),
             ("MOCK_HEAD", OTHER),
             ("MOCK_MAIN", OTHER),
@@ -145,6 +206,30 @@ class V161PreparationShellTests(unittest.TestCase):
             with self.subTest(key=key):
                 run, output = self.run_shell({key: value})
                 self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertEqual(output, "")
+
+
+class V162PreparationShellTests(V161PreparationShellTests):
+    version = "1.6.2"
+    source_input = "V162_SOURCE_SHA"
+    approval_input = "V162_PREPARATION_APPROVAL"
+    approval = APPROVAL_162
+
+    def test_historical_approval_cannot_authorize_this_version(self):
+        run, output = self.run_shell({
+            self.source_input: "",
+            self.approval_input: "",
+            "V161_SOURCE_SHA": SHA,
+            "V161_PREPARATION_APPROVAL": APPROVAL,
+        })
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(output, "")
+
+    def test_unusable_notes_never_emit_candidate_outputs(self):
+        for notes in ("missing", "# FrameTrellis 1.6.2 draft\n"):
+            with self.subTest(notes=notes):
+                run, output = self.run_shell(notes=notes)
+                self.assertNotEqual(run.returncode, 0)
                 self.assertEqual(output, "")
 
 

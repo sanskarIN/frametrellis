@@ -15,6 +15,8 @@
 
 namespace ft::playback {
 
+class AudioOutput;
+
 /// Real-time preview of a project's timeline.
 ///
 /// A dedicated worker thread owns every MLT object (profile, graph builder, tractor), renders
@@ -32,6 +34,8 @@ class PlaybackEngine : public QObject
 
 public:
     explicit PlaybackEngine(QObject* parent = nullptr);
+    /// Supplies an audio backend for preview. Its operations run on the playback worker.
+    PlaybackEngine(QObject* parent, std::unique_ptr<AudioOutput> audioOutput);
     ~PlaybackEngine() override;
 
     void setProject(const Project& project);
@@ -59,6 +63,7 @@ public:
     [[nodiscard]] qint64 deliveredFrameCount() const { return m_deliveredFrames.load(); }
 
 signals:
+    /// A null image explicitly clears a previously displayed preview.
     void frameReady(const QImage& image, ft::FrameCount position);
     void positionChanged(ft::FrameCount position);
     void durationChanged(ft::FrameCount duration);
@@ -78,7 +83,9 @@ private:
     std::atomic<bool> m_audioAvailable{false};
     std::atomic<qint64> m_renderedFrames{0};
     std::atomic<qint64> m_deliveredFrames{0};
-    FrameCount m_lastEmittedDuration = -1;
+    // duration() already exposes zero before the first project. A worker
+    // delivery carrying that same value is not a transport state change.
+    FrameCount m_lastEmittedDuration = 0;
     bool m_lastEmittedPlaying = false;
     QImage m_displayed;
     // Construct last: Worker starts its thread in its constructor and can immediately

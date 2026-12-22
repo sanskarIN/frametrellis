@@ -49,7 +49,7 @@ public:
     Status saveAs(const QString& filePath);
     /// Writes a copy (for example, an autosave or a render snapshot) without changing the
     /// document's path or modified state.
-    Status saveCopy(const QString& filePath) const;
+    Status saveCopy(const QString& filePath, QByteArray* publishedDigest = nullptr) const;
 
     /// Re-checks whether every media file is still present. Returns the ids of missing assets.
     QList<Id> refreshMediaStatus();

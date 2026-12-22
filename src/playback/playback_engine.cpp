@@ -13,6 +13,7 @@
 #include <QPointer>
 #include <mlt++/Mlt.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -20,6 +21,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 
 namespace ft::playback {
 
@@ -30,6 +32,13 @@ constexpr int kAudioFrequency = 48000;
 constexpr int kAudioChannels = 2;
 /// How far ahead of the speaker the engine renders audio.
 constexpr double kAudioLeadSeconds = 0.12;
+// The supported minimum is 1 FPS: up to one last frame plus 120 ms of lead.
+// Leave room for endpoint scheduling jitter, but never wait indefinitely for a stuck driver.
+constexpr auto kNaturalAudioDrainLimit = std::chrono::milliseconds(1500);
+constexpr auto kNaturalAudioDrainPoll = std::chrono::milliseconds(4);
+
+enum class QueuedAudio { Discard, Preserve };
+enum class AudioTail { Drained, Interrupted, TimedOut };
 
 struct Command
 {
@@ -63,8 +72,9 @@ struct Command
 class PlaybackEngine::Worker
 {
 public:
-    explicit Worker(PlaybackEngine* owner)
+    Worker(PlaybackEngine* owner, std::unique_ptr<AudioOutput> audioOutput)
         : m_owner(owner)
+        , m_audio(std::move(audioOutput))
         , m_thread([this] { run(); })
     {}
 
@@ -106,7 +116,7 @@ public:
         m_cv.notify_one();
     }
 
-    QImage takeFrame(FrameCount* position)
+    bool takeFrame(QImage* image, FrameCount* position)
     {
         // The same lock orders request invalidation, publication and delivery. An old
         // queued GUI callback cannot deliver a frame from before a newer seek or edit.
@@ -116,10 +126,11 @@ public:
         *position = m_framePosition;
         if (!m_frameFresh || m_frameGeneration != m_requestedGeneration) {
             m_frameFresh = false;
-            return {};
+            return false;
         }
         m_frameFresh = false;
-        return m_frame;
+        *image = m_frame;
+        return true;
     }
 
 private:
@@ -127,9 +138,13 @@ private:
     bool applyCommands(std::deque<Command>& commands);
     void rebuild();
     void ensureProfile();
+    void resetUnavailableGraph();
+    void publishUnavailableFrame();
     std::unique_ptr<Mlt::Frame> renderFrame(FrameCount position, QImage* image);
-    void publish(const QImage& image, FrameCount position);
-    void setPlaying(bool playing);
+    void renderPausedFrame();
+    bool publish(const QImage& image, FrameCount position);
+    void setPlaying(bool playing, QueuedAudio queuedAudio = QueuedAudio::Discard);
+    [[nodiscard]] AudioTail drainAudioAtSequenceEnd();
     /// Waits until the deadline or until a command arrives. Returns false if interrupted.
     bool sleepUntil(Clock::time_point deadline);
     void openAudio();
@@ -158,7 +173,13 @@ private:
     QSize m_profileSize;
     FrameRate m_profileRate;
     bool m_needsRebuild = false;
+    bool m_projectChanged = false;
     bool m_needsRender = false;
+    QImage m_pausedFrame;
+    FrameCount m_pausedFramePosition = 0;
+    std::optional<Clock::time_point> m_audioDrainDeadline;
+    bool m_graphUnavailable = false;
+    quint64 m_resetFrameGeneration = 0;
     bool m_playing = false;
     bool m_audioEnabled = true;
     bool m_loopEnabled = false;
@@ -173,17 +194,17 @@ private:
 
 void PlaybackEngine::Worker::openAudio()
 {
-    if (m_audio) {
-        return;
-    }
     // No preview or transport is usable without MLT. In the incomplete-
     // installation error UI, avoid initializing SDL or opening a native audio
     // endpoint unnecessarily while the window is being constructed.
     if (!engine::MltRuntime::isInitialized()) {
+        m_audio.reset();
         m_owner->m_audioAvailable = false;
         return;
     }
-    m_audio = createAudioOutput();
+    if (!m_audio) {
+        m_audio = createAudioOutput();
+    }
     if (m_audio && !m_audio->open(kAudioFrequency, kAudioChannels)) {
         m_audio.reset();
     }
@@ -196,14 +217,44 @@ bool PlaybackEngine::Worker::sleepUntil(Clock::time_point deadline)
     return !m_cv.wait_until(lock, deadline, [this] { return !m_queue.empty(); });
 }
 
-void PlaybackEngine::Worker::setPlaying(bool playing)
+AudioTail PlaybackEngine::Worker::drainAudioAtSequenceEnd()
+{
+    if (!m_audio || !m_audioEnabled) {
+        return AudioTail::Drained;
+    }
+
+    // Harmless commands can wake this wait. They must not give an already
+    // stalled device a fresh full timeout on every iteration.
+    if (!m_audioDrainDeadline) {
+        m_audioDrainDeadline = Clock::now() + kNaturalAudioDrainLimit;
+    }
+    const auto deadline = *m_audioDrainDeadline;
+    while (m_audio->queuedSampleFrames() > 0) {
+        const auto now = Clock::now();
+        if (now >= deadline) {
+            qCWarning(lcPlayback) << "Stopped waiting for preview audio to drain at sequence end";
+            return AudioTail::TimedOut;
+        }
+        if (!sleepUntil(std::min(deadline, now + kNaturalAudioDrainPoll))) {
+            return AudioTail::Interrupted;
+        }
+    }
+    return AudioTail::Drained;
+}
+
+void PlaybackEngine::Worker::setPlaying(bool playing, QueuedAudio queuedAudio)
 {
     if (m_playing == playing) {
         return;
     }
+    m_audioDrainDeadline.reset();
+    if (playing) {
+        // The active decoder must supply new MLT frames for its audio.
+        m_pausedFrame = QImage{};
+    }
     m_playing = playing;
     m_owner->m_playing = playing;
-    if (m_audio) {
+    if (m_audio && queuedAudio == QueuedAudio::Discard) {
         m_audio->clear();
     }
     m_clockStart = Clock::now();
@@ -237,9 +288,38 @@ void PlaybackEngine::Worker::ensureProfile()
     m_profileRate = settings.frameRate;
 }
 
+void PlaybackEngine::Worker::resetUnavailableGraph()
+{
+    m_tractor.reset();
+    m_position = 0;
+    m_duration = 0;
+    m_owner->m_duration = 0;
+    m_needsRender = false;
+    setPlaying(false);
+    m_graphUnavailable = true;
+    publishUnavailableFrame();
+}
+
+void PlaybackEngine::Worker::publishUnavailableFrame()
+{
+    // A newer transport command can obsolete even an already queued reset.
+    // Reissue it for the applied request until a valid graph takes over.
+    if (m_graphUnavailable && m_resetFrameGeneration != m_appliedGeneration &&
+        publish(QImage{}, 0)) {
+        m_resetFrameGeneration = m_appliedGeneration;
+    }
+}
+
 void PlaybackEngine::Worker::rebuild()
 {
     m_needsRebuild = false;
+    // A monitor-only rebuild can be requested while the last audio is still
+    // playing. Keep the past-end decode cursor so it cannot replay that frame.
+    const bool keepPastEnd =
+        !m_projectChanged && m_playing && m_duration > 0 && m_position >= m_duration;
+    m_projectChanged = false;
+    // Project/profile changes can alter pixels at exactly the same position.
+    m_pausedFrame = QImage{};
     // The editor still constructs the preview controller to show a useful
     // installation error when MLT fails to start. Never create an MLT profile,
     // producer or graph on this worker after that failed initialization.
@@ -247,22 +327,17 @@ void PlaybackEngine::Worker::rebuild()
         m_tractor.reset();
         m_builder.reset();
         m_profile.reset();
-        m_duration = 0;
-        m_owner->m_duration = 0;
-        m_needsRender = false;
-        setPlaying(false);
+        resetUnavailableGraph();
         return;
     }
     if (!m_project) {
-        m_tractor.reset();
-        m_duration = 0;
-        m_owner->m_duration = 0;
+        resetUnavailableGraph();
         return;
     }
     ensureProfile();
     Result<engine::GraphBuildResult> built = m_builder->build(*m_project);
     if (!built) {
-        m_tractor.reset();
+        resetUnavailableGraph();
         const QString message = built.error().toString();
         qCWarning(lcPlayback) << "Preview graph failed:" << message;
         QMetaObject::invokeMethod(
@@ -275,10 +350,13 @@ void PlaybackEngine::Worker::rebuild()
             Qt::QueuedConnection);
         return;
     }
+    m_graphUnavailable = false;
     m_tractor = std::move(built->tractor);
     m_duration = built->duration;
     m_owner->m_duration = m_duration;
-    if (m_position >= m_duration) {
+    if (keepPastEnd) {
+        m_position = m_duration;
+    } else if (m_position >= m_duration) {
         m_position = std::max<FrameCount>(m_duration - 1, 0);
     }
     const QStringList warnings = built->warnings;
@@ -306,13 +384,29 @@ std::unique_ptr<Mlt::Frame> PlaybackEngine::Worker::renderFrame(FrameCount posit
     return frame;
 }
 
-void PlaybackEngine::Worker::publish(const QImage& image, FrameCount position)
+void PlaybackEngine::Worker::renderPausedFrame()
+{
+    if (m_pausedFrame.isNull() || m_pausedFramePosition != m_position) {
+        QImage image;
+        if (!renderFrame(m_position, &image) || image.isNull()) {
+            return;
+        }
+        m_pausedFrame = std::move(image);
+        m_pausedFramePosition = m_position;
+    }
+
+    // Only the pixel work is shared. Delivery still checks the generation
+    // of this request, including newer requests arriving during native render.
+    publish(m_pausedFrame, m_position);
+}
+
+bool PlaybackEngine::Worker::publish(const QImage& image, FrameCount position)
 {
     bool schedule = false;
     {
         std::lock_guard commandLock(m_mutex);
         if (m_appliedGeneration != m_requestedGeneration) {
-            return;
+            return false;
         }
         std::lock_guard lock(m_frameMutex);
         m_frame = image;
@@ -333,6 +427,7 @@ void PlaybackEngine::Worker::publish(const QImage& image, FrameCount position)
             },
             Qt::QueuedConnection);
     }
+    return true;
 }
 
 bool PlaybackEngine::Worker::applyCommands(std::deque<Command>& commands)
@@ -351,11 +446,18 @@ bool PlaybackEngine::Worker::applyCommands(std::deque<Command>& commands)
         case Command::Type::Quit:
             return false;
         case Command::Type::SetProject:
+            // A real graph change ends a tail from the replaced project.
+            if (m_audio && m_playing && m_duration > 0 && m_position >= m_duration) {
+                m_audio->clear();
+            }
+            m_audioDrainDeadline.reset();
+            m_projectChanged = true;
             m_project = std::move(command.project);
             m_needsRebuild = true;
             break;
         case Command::Type::ClearProject:
             setPlaying(false);
+            m_projectChanged = true;
             m_project.reset();
             m_position = 0;
             m_needsRebuild = true;
@@ -363,6 +465,12 @@ bool PlaybackEngine::Worker::applyCommands(std::deque<Command>& commands)
         case Command::Type::Play:
             if (m_tractor || m_needsRebuild) {
                 if (m_position >= m_duration - 1) {
+                    if (m_audio && m_playing && m_duration > 0 && m_position >= m_duration) {
+                        m_audio->clear();
+                    }
+                    m_audioDrainDeadline.reset();
+                    m_clockStart = Clock::now();
+                    m_clockStartFrame = 0;
                     m_position = 0;
                 }
                 setPlaying(true);
@@ -377,9 +485,14 @@ bool PlaybackEngine::Worker::applyCommands(std::deque<Command>& commands)
             }
         }
             setPlaying(false);
+            // A resize may have left the decode cursor at the exclusive end
+            // while the audible tail played. A parked preview stays in range.
+            m_position =
+                std::clamp<FrameCount>(m_position, 0, std::max<FrameCount>(m_duration - 1, 0));
             m_needsRender = true;
             break;
         case Command::Type::Seek:
+            m_audioDrainDeadline.reset();
             m_position =
                 std::clamp<FrameCount>(command.frame, 0, std::max<FrameCount>(m_duration - 1, 0));
             m_needsRender = true;
@@ -391,12 +504,14 @@ bool PlaybackEngine::Worker::applyCommands(std::deque<Command>& commands)
                 m_clockStartFrame = m_position;
             }
             break;
-        case Command::Type::Step:
+        case Command::Type::Step: {
             setPlaying(false);
-            m_position = std::clamp<FrameCount>(m_position + command.frame, 0,
-                                                std::max<FrameCount>(m_duration - 1, 0));
+            const FrameCount last = std::max<FrameCount>(m_duration - 1, 0);
+            const FrameCount parked = std::clamp<FrameCount>(m_position, 0, last);
+            m_position = std::clamp<FrameCount>(parked + command.frame, 0, last);
             m_needsRender = true;
             break;
+        }
         case Command::Type::PreviewSize:
             if (command.size.isValid() && command.size != m_maxPreview) {
                 m_maxPreview = command.size;
@@ -447,22 +562,21 @@ void PlaybackEngine::Worker::run()
         if (!m_tractor) {
             m_needsRender = false;
             setPlaying(false);
+            publishUnavailableFrame();
             continue;
         }
 
         if (!m_playing) {
             if (m_needsRender) {
                 m_needsRender = false;
-                QImage image;
-                if (renderFrame(m_position, &image)) {
-                    publish(image, m_position);
-                }
+                renderPausedFrame();
             }
             continue;
         }
 
         if (m_position >= m_duration) {
             if (m_loopEnabled && m_duration > 0) {
+                m_audioDrainDeadline.reset();
                 // The next first frame follows the last frame's scheduled duration.
                 // Without this pacing, a one-frame loop can spin at render speed.
                 const auto elapsed =
@@ -474,8 +588,16 @@ void PlaybackEngine::Worker::run()
                 // Keep the tail already queued to the speaker. Frame-zero audio
                 // is appended after it, rather than cutting the end of the loop.
             } else {
+                // A frame is displayed when its audio starts, not when its samples
+                // have played. Clearing here would cut off the last block, especially
+                // in a one-frame project. Explicit commands still interrupt the wait.
+                const AudioTail tail = drainAudioAtSequenceEnd();
+                if (tail == AudioTail::Interrupted) {
+                    continue;
+                }
                 m_position = std::max<FrameCount>(m_duration - 1, 0);
-                setPlaying(false);
+                setPlaying(false, tail == AudioTail::Drained ? QueuedAudio::Preserve
+                                                             : QueuedAudio::Discard);
                 continue;
             }
         }
@@ -528,7 +650,9 @@ void PlaybackEngine::Worker::run()
                 continue;
             }
         }
-        publish(image, m_position);
+        if (!image.isNull()) {
+            publish(image, m_position);
+        }
         ++m_position;
     }
     // MLT objects must be released on this thread, before MltRuntime::shutdown().
@@ -543,10 +667,14 @@ void PlaybackEngine::Worker::run()
 }
 
 PlaybackEngine::PlaybackEngine(QObject* parent)
+    : PlaybackEngine(parent, nullptr)
+{}
+
+PlaybackEngine::PlaybackEngine(QObject* parent, std::unique_ptr<AudioOutput> audioOutput)
     : QObject(parent)
 {
     qRegisterMetaType<ft::FrameCount>("ft::FrameCount");
-    m_worker = std::make_unique<Worker>(this);
+    m_worker = std::make_unique<Worker>(this, std::move(audioOutput));
 }
 
 PlaybackEngine::~PlaybackEngine()
@@ -642,10 +770,12 @@ QImage PlaybackEngine::currentFrame() const
 void PlaybackEngine::deliverFromWorker()
 {
     FrameCount position = 0;
-    QImage image = m_worker->takeFrame(&position);
-    if (!image.isNull()) {
+    QImage image;
+    if (m_worker->takeFrame(&image, &position) && (!image.isNull() || !m_displayed.isNull())) {
         m_displayed = image;
-        ++m_deliveredFrames;
+        if (!image.isNull()) {
+            ++m_deliveredFrames;
+        }
         emit frameReady(image, position);
         emit positionChanged(position);
     }

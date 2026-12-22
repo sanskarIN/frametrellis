@@ -5,6 +5,7 @@
 #include "core/logging.h"
 #include "core/version.h"
 
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -774,7 +775,7 @@ Result<Project> fromBytes(const QByteArray& data, const QString& projectDir)
     return fromJson(document.object(), projectDir);
 }
 
-Status saveToFile(const Project& project, const QString& filePath)
+Status saveToFile(const Project& project, const QString& filePath, QByteArray* publishedDigest)
 {
     // Refuse to replace an existing project with invalid in-memory state.
     // This guard also covers non-GUI callers that bypass editor command validation.
@@ -824,6 +825,9 @@ Status saveToFile(const Project& project, const QString& filePath)
             ErrorCode::Io,
             QStringLiteral("Saving failed. The previous version of the file was kept."),
             QStringLiteral("%1: %2").arg(filePath, file.errorString()));
+    }
+    if (publishedDigest) {
+        *publishedDigest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     }
     qCInfo(lcProject) << "Saved project to" << filePath;
     return {};

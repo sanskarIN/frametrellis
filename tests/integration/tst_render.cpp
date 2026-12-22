@@ -1096,6 +1096,47 @@ private slots:
         }
     }
 
+    void singleOutputFrameKeepsSoundAndCorrectPicture()
+    {
+        const Project original = project(40);
+        const std::atomic<bool> cancel{false};
+        for (const QString& fps : {QStringLiteral("match"), QStringLiteral("24000/1001")}) {
+            const FrameRate target = fps == QStringLiteral("match")
+                                         ? FrameRate::integer(25)
+                                         : *FrameRate::create(24000, 1001);
+            for (const FrameCount start : {FrameCount{0}, FrameCount{39}}) {
+                ExportSettings settings;
+                settings.outputPath = m_dir.filePath(
+                    QStringLiteral("one-frame-%1-%2.mp4").arg(target.numerator()).arg(start));
+                settings.frameRate = fps;
+                settings.rangeStartFrame = start;
+                settings.rangeEndFrame = start + 1;
+                settings.speedPreset = QStringLiteral("ultrafast");
+                const auto bounds =
+                    resolveExportFrameBounds(settings, 40, original.settings().frameRate, target);
+                QVERIFY(bounds);
+                QCOMPARE(bounds->outputLength(), FrameCount{1});
+
+                const Status rendered = RenderRunner(original, settings).run(cancel);
+                QVERIFY2(rendered, qPrintable(rendered ? QString() : rendered.error().toString()));
+                auto profile = engine::createProfile(160, 90, target);
+                const QByteArray resource =
+                    QByteArrayLiteral("avformat:") + settings.outputPath.toUtf8();
+                Mlt::Producer output(*profile, resource.constData());
+                QVERIFY(output.is_valid());
+                std::unique_ptr<Mlt::Frame> frame(output.get_frame());
+                QVERIFY(frame);
+                const int peak =
+                    peakLevel(engine::frameToAudio(*frame, target.toDouble(), 48000, 2, 0).samples);
+                QVERIFY2(peak > 2000,
+                         qPrintable(QStringLiteral("decoded audio peak %1").arg(peak)));
+                const QColor expected = start == 0 ? Qt::green : Qt::blue;
+                QVERIFY(isCloseTo(averageColor(frameOf(settings.outputPath, 0, target)), expected));
+                QVERIFY(partFiles().isEmpty());
+            }
+        }
+    }
+
     void helperExportsOnlyRequestedTimelineRange()
     {
         const Project original = project(50);
@@ -1278,7 +1319,8 @@ private slots:
         QProcess helper;
         helper.start(QStringLiteral(FT_RENDER_HELPER),
                      {QStringLiteral("--project"), projectFile, QStringLiteral("--output"),
-                      projectFile, QStringLiteral("--preset"), QStringLiteral("ultrafast")});
+                      projectFile, QStringLiteral("--replace-existing-output"),
+                      QStringLiteral("--preset"), QStringLiteral("ultrafast")});
         QVERIFY2(helper.waitForStarted(10'000), qPrintable(helper.errorString()));
         QVERIFY2(helper.waitForFinished(30'000), qPrintable(helper.errorString()));
         QCOMPARE(helper.exitStatus(), QProcess::NormalExit);
@@ -1287,6 +1329,90 @@ private slots:
         QFile preserved(projectFile);
         QVERIFY(preserved.open(QIODevice::ReadOnly));
         QCOMPARE(preserved.readAll(), before);
+        QVERIFY(partFiles().isEmpty());
+    }
+
+    void protectedExportPreservesFileCreatedAtPublication()
+    {
+        ExportSettings settings;
+        settings.outputPath = m_dir.filePath(QStringLiteral("publication-race.mp4"));
+        settings.speedPreset = QStringLiteral("ultrafast");
+        settings.protectExistingOutput = true;
+        QVERIFY(!QFile::exists(settings.outputPath));
+        const QByteArray winner("Another process won the destination");
+        bool wroteDestination = false;
+        std::atomic<bool> cancel{false};
+        const Status result =
+            RenderRunner(project(25), settings)
+                .run(cancel, {}, [&](const RenderRunner::Progress& progress) {
+                    // The runner already passed its initial existence check; inject
+                    // a competing writer without timing or a second process.
+                    if (!wroteDestination && progress.frame == progress.total) {
+                        QFile other(settings.outputPath);
+                        wroteDestination = other.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+                                           other.write(winner) == qint64(winner.size());
+                    }
+                });
+        QVERIFY(wroteDestination);
+        QVERIFY(!result);
+        QCOMPARE(result.error().code, ErrorCode::Conflict);
+        QFile preserved(settings.outputPath);
+        QVERIFY(preserved.open(QIODevice::ReadOnly));
+        QCOMPARE(preserved.readAll(), winner);
+        QVERIFY(partFiles().isEmpty());
+    }
+
+    void helperRequiresExplicitReplacementConsent_data()
+    {
+        QTest::addColumn<QStringList>("flags");
+        QTest::addColumn<int>("expectedExit");
+        QTest::newRow("default") << QStringList{} << int(protocol::Failure);
+        QTest::newRow("legacy-refusal")
+            << QStringList{QStringLiteral("--refuse-existing-output")} << int(protocol::Failure);
+        QTest::newRow("conflicting-flags")
+            << QStringList{QStringLiteral("--replace-existing-output"),
+                           QStringLiteral("--refuse-existing-output")}
+            << int(protocol::BadArguments);
+        QTest::newRow("explicit-replacement")
+            << QStringList{QStringLiteral("--replace-existing-output")} << int(protocol::Success);
+    }
+
+    void helperRequiresExplicitReplacementConsent()
+    {
+        QFETCH(QStringList, flags);
+        QFETCH(int, expectedExit);
+        const QString source = m_dir.filePath(QStringLiteral("output-consent.ftproj"));
+        const QString output =
+            m_dir.filePath(QStringLiteral("output-consent-%1.mp4")
+                               .arg(QString::fromLatin1(QTest::currentDataTag())));
+        QVERIFY(project_format::saveToFile(project(25), source));
+        const QByteArray oldBytes("Existing export: retain every byte");
+        {
+            QFile old(output);
+            QVERIFY(old.open(QIODevice::WriteOnly));
+            QCOMPARE(old.write(oldBytes), qint64(oldBytes.size()));
+        }
+
+        QStringList arguments{QStringLiteral("--project"), source,
+                              QStringLiteral("--output"),  output,
+                              QStringLiteral("--preset"),  QStringLiteral("ultrafast")};
+        arguments += flags;
+        QProcess helper;
+        helper.start(QStringLiteral(FT_RENDER_HELPER), arguments);
+        QVERIFY2(helper.waitForStarted(10'000), qPrintable(helper.errorString()));
+        QVERIFY2(helper.waitForFinished(30'000), qPrintable(helper.errorString()));
+        QCOMPARE(helper.exitStatus(), QProcess::NormalExit);
+        const QByteArray events = helper.readAllStandardOutput();
+        QVERIFY2(helper.exitCode() == expectedExit, events.constData());
+        if (expectedExit == protocol::Success) {
+            QVERIFY(media::probeMedia(output));
+        } else {
+            QVERIFY(events.contains(expectedExit == protocol::BadArguments ? "conflict"
+                                                                           : "already exists"));
+            QFile preserved(output);
+            QVERIFY(preserved.open(QIODevice::ReadOnly));
+            QCOMPARE(preserved.readAll(), oldBytes);
+        }
         QVERIFY(partFiles().isEmpty());
     }
 
@@ -1446,6 +1572,72 @@ private slots:
         QVERIFY(!job.encoder().isEmpty());
         QVERIFY(progress.count() >= 2);
         QVERIFY(media::probeMedia(settings.outputPath));
+    }
+
+    void helperProcessExportsInteriorOneFrameAudioEdit()
+    {
+        for (const bool mute : {false, true}) {
+            Project p = project();
+            const Track& videoTrack = p.timeline().tracks()[0];
+            QVERIFY(!videoTrack.clips.empty());
+            ClipProperties videoMute = videoTrack.clips.front().properties;
+            videoMute.muted = true;
+            QVERIFY(p.timeline().setClipProperties(videoTrack.clips.front().id, videoMute));
+            const Track& audioTrack = p.timeline().tracks()[2];
+            QVERIFY(!audioTrack.clips.empty());
+            const Id trackId = audioTrack.id;
+            Clip pulse = audioTrack.clips.front();
+            QVERIFY(p.timeline().removeClip(pulse.id));
+            pulse.start = 15;
+            pulse.sourceIn = 12;
+            pulse.duration = 1;
+            QVERIFY(p.timeline().insertClip(trackId, pulse, p.sourceLookup()));
+            QVERIFY(p.timeline().setTrackMuted(trackId, mute));
+            QVERIFY(p.validate());
+
+            // Export the full 50-frame edit. Only the interior audio clip is one frame.
+            ExportSettings settings;
+            settings.outputPath = m_dir.filePath(
+                QStringLiteral("interior-%1.mp4")
+                    .arg(mute ? QStringLiteral("muted") : QStringLiteral("audible")));
+            settings.speedPreset = QStringLiteral("ultrafast");
+            RenderJob job(QStringLiteral(FT_RENDER_HELPER));
+            QSignalSpy finished(&job, &RenderJob::finished);
+            QVERIFY(job.start(p, settings));
+            QVERIFY(finished.count() > 0 || finished.wait(60'000));
+            QVERIFY2(job.state() == RenderJob::State::Succeeded,
+                     qPrintable(job.errorMessage() + job.errorDetail()));
+            const auto info = media::probeMedia(settings.outputPath);
+            QVERIFY(info);
+            QVERIFY(info->hasAudio);
+            QVERIFY(info->hasVideo);
+            auto profile = engine::createProfile(160, 90, p.settings().frameRate);
+            const QByteArray resource =
+                QByteArrayLiteral("avformat:") + settings.outputPath.toUtf8();
+            Mlt::Producer output(*profile, resource.constData());
+            QVERIFY(output.is_valid());
+            QCOMPARE(static_cast<int>(output.get_playtime()), 50);
+            int activePeak = 0;
+            int guardPeak = 0;
+            for (int position = 0; position < 50; ++position) {
+                output.seek(position);
+                std::unique_ptr<Mlt::Frame> frame(output.get_frame());
+                QVERIFY(frame);
+                const auto block = engine::frameToAudio(*frame, 25.0, 48000, 2, position);
+                QCOMPARE(block.sampleFrames(), 1920);
+                const int level = peakLevel(block.samples);
+                // Adjacent frames may contain AAC pre-echo/tail, so guard beyond them.
+                if (position >= 14 && position <= 16) {
+                    activePeak = std::max(activePeak, level);
+                } else if (position <= 11 || position >= 19) {
+                    guardPeak = std::max(guardPeak, level);
+                }
+            }
+            QVERIFY2(mute ? activePeak < 200 : activePeak > 1500,
+                     qPrintable(QStringLiteral("mute=%1, active=%2").arg(mute).arg(activePeak)));
+            QVERIFY2(guardPeak < 200, qPrintable(QStringLiteral("guard=%1").arg(guardPeak)));
+            QVERIFY(partFiles().isEmpty());
+        }
     }
 
     void helperProcessPreservesVolumeKeyframesInEncodedAudio()

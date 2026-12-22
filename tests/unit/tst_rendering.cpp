@@ -189,6 +189,13 @@ private slots:
 
     void encodedDurationMatchingRejectsOverflowAndMalformedMetadata()
     {
+        const auto silentTolerance = exportDurationToleranceUs(false, 120'000);
+        QCOMPARE(silentTolerance, std::int64_t{2'000});
+        QVERIFY(encodedDurationMatches(1'999'000, 2'000'000, silentTolerance));
+        QVERIFY(!encodedDurationMatches(1'960'000, 2'000'000, silentTolerance));
+        QVERIFY(!encodedDurationMatches(2'040'000, 2'000'000, silentTolerance));
+        QVERIFY(
+            encodedDurationMatches(2'050'000, 2'000'000, exportDurationToleranceUs(true, 120'000)));
         QVERIFY(encodedDurationMatches(2'000'000, 2'000'000, 0));
         QVERIFY(encodedDurationMatches(2'050'000, 2'000'000, 50'000));
         QVERIFY(encodedDurationMatches(1'950'000, 2'000'000, 50'000));

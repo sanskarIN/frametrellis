@@ -1319,7 +1319,8 @@ private slots:
         QProcess helper;
         helper.start(QStringLiteral(FT_RENDER_HELPER),
                      {QStringLiteral("--project"), projectFile, QStringLiteral("--output"),
-                      projectFile, QStringLiteral("--preset"), QStringLiteral("ultrafast")});
+                      projectFile, QStringLiteral("--replace-existing-output"),
+                      QStringLiteral("--preset"), QStringLiteral("ultrafast")});
         QVERIFY2(helper.waitForStarted(10'000), qPrintable(helper.errorString()));
         QVERIFY2(helper.waitForFinished(30'000), qPrintable(helper.errorString()));
         QCOMPARE(helper.exitStatus(), QProcess::NormalExit);
@@ -1328,6 +1329,90 @@ private slots:
         QFile preserved(projectFile);
         QVERIFY(preserved.open(QIODevice::ReadOnly));
         QCOMPARE(preserved.readAll(), before);
+        QVERIFY(partFiles().isEmpty());
+    }
+
+    void protectedExportPreservesFileCreatedAtPublication()
+    {
+        ExportSettings settings;
+        settings.outputPath = m_dir.filePath(QStringLiteral("publication-race.mp4"));
+        settings.speedPreset = QStringLiteral("ultrafast");
+        settings.protectExistingOutput = true;
+        QVERIFY(!QFile::exists(settings.outputPath));
+        const QByteArray winner("Another process won the destination");
+        bool wroteDestination = false;
+        std::atomic<bool> cancel{false};
+        const Status result =
+            RenderRunner(project(25), settings)
+                .run(cancel, {}, [&](const RenderRunner::Progress& progress) {
+                    // The runner already passed its initial existence check; inject
+                    // a competing writer without timing or a second process.
+                    if (!wroteDestination && progress.frame == progress.total) {
+                        QFile other(settings.outputPath);
+                        wroteDestination = other.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+                                           other.write(winner) == qint64(winner.size());
+                    }
+                });
+        QVERIFY(wroteDestination);
+        QVERIFY(!result);
+        QCOMPARE(result.error().code, ErrorCode::Conflict);
+        QFile preserved(settings.outputPath);
+        QVERIFY(preserved.open(QIODevice::ReadOnly));
+        QCOMPARE(preserved.readAll(), winner);
+        QVERIFY(partFiles().isEmpty());
+    }
+
+    void helperRequiresExplicitReplacementConsent_data()
+    {
+        QTest::addColumn<QStringList>("flags");
+        QTest::addColumn<int>("expectedExit");
+        QTest::newRow("default") << QStringList{} << int(protocol::Failure);
+        QTest::newRow("legacy-refusal")
+            << QStringList{QStringLiteral("--refuse-existing-output")} << int(protocol::Failure);
+        QTest::newRow("conflicting-flags")
+            << QStringList{QStringLiteral("--replace-existing-output"),
+                           QStringLiteral("--refuse-existing-output")}
+            << int(protocol::BadArguments);
+        QTest::newRow("explicit-replacement")
+            << QStringList{QStringLiteral("--replace-existing-output")} << int(protocol::Success);
+    }
+
+    void helperRequiresExplicitReplacementConsent()
+    {
+        QFETCH(QStringList, flags);
+        QFETCH(int, expectedExit);
+        const QString source = m_dir.filePath(QStringLiteral("output-consent.ftproj"));
+        const QString output =
+            m_dir.filePath(QStringLiteral("output-consent-%1.mp4")
+                               .arg(QString::fromLatin1(QTest::currentDataTag())));
+        QVERIFY(project_format::saveToFile(project(25), source));
+        const QByteArray oldBytes("Existing export: retain every byte");
+        {
+            QFile old(output);
+            QVERIFY(old.open(QIODevice::WriteOnly));
+            QCOMPARE(old.write(oldBytes), qint64(oldBytes.size()));
+        }
+
+        QStringList arguments{QStringLiteral("--project"), source,
+                              QStringLiteral("--output"),  output,
+                              QStringLiteral("--preset"),  QStringLiteral("ultrafast")};
+        arguments += flags;
+        QProcess helper;
+        helper.start(QStringLiteral(FT_RENDER_HELPER), arguments);
+        QVERIFY2(helper.waitForStarted(10'000), qPrintable(helper.errorString()));
+        QVERIFY2(helper.waitForFinished(30'000), qPrintable(helper.errorString()));
+        QCOMPARE(helper.exitStatus(), QProcess::NormalExit);
+        const QByteArray events = helper.readAllStandardOutput();
+        QVERIFY2(helper.exitCode() == expectedExit, events.constData());
+        if (expectedExit == protocol::Success) {
+            QVERIFY(media::probeMedia(output));
+        } else {
+            QVERIFY(events.contains(expectedExit == protocol::BadArguments ? "conflict"
+                                                                           : "already exists"));
+            QFile preserved(output);
+            QVERIFY(preserved.open(QIODevice::ReadOnly));
+            QCOMPARE(preserved.readAll(), oldBytes);
+        }
         QVERIFY(partFiles().isEmpty());
     }
 

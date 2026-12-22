@@ -3,17 +3,72 @@
 #include "engine/mlt_runtime.h"
 #include "media/media_probe.h"
 #include "media_fixtures.h"
+#include "playback/audio_output.h"
 #include "playback/playback_engine.h"
 
 #include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
+#include <atomic>
 #include <limits>
 
 using namespace ft;
 using namespace ft::testing;
+
+namespace {
+
+class HeldTailAudioOutput final : public playback::AudioOutput
+{
+public:
+    bool open(int frequency, int channels) override
+    {
+        m_open = frequency == 48000 && channels == 2;
+        return m_open;
+    }
+    void close() override { m_open = false; }
+    [[nodiscard]] bool isOpen() const override { return m_open; }
+    void write(const std::int16_t*, int sampleFrames) override
+    {
+        m_queued = sampleFrames;
+        writtenSampleFrames = sampleFrames;
+        ++writes;
+    }
+    [[nodiscard]] std::int64_t queuedSampleFrames() const override
+    {
+        const int frames = m_queued.load();
+        if (frames > 0) {
+            observedTail = true;
+            observedWrite = writes.load();
+            ++pollsWithQueuedAudio;
+        }
+        return frames;
+    }
+    void clear() override
+    {
+        if (m_queued.exchange(0) > 0) {
+            ++droppedBlocks;
+        }
+    }
+    [[nodiscard]] QString deviceName() const override { return QStringLiteral("Held test queue"); }
+
+    void consume() { m_queued = 0; }
+
+    std::atomic<int> writtenSampleFrames{0};
+    std::atomic<int> writes{0};
+    mutable std::atomic<int> observedWrite{0};
+    mutable std::atomic<int> pollsWithQueuedAudio{0};
+    std::atomic<int> droppedBlocks{0};
+    mutable std::atomic<bool> observedTail{false};
+
+private:
+    std::atomic<int> m_queued{0};
+    bool m_open = false;
+};
+
+} // namespace
 
 class PlaybackTest : public QObject
 {
@@ -136,6 +191,51 @@ private slots:
         for (const QList<QVariant>& args : std::as_const(frames)) {
             QVERIFY(isCloseTo(averageColor(args.at(0).value<QImage>()), Qt::green));
         }
+    }
+
+    void repeatedPausedSeeksReusePixelsUntilGraphChanges()
+    {
+        playback::PlaybackEngine engine;
+        engine.setAudioEnabled(false);
+        engine.setMaximumPreviewSize(QSize(160, 90));
+        QSignalSpy frames(&engine, &playback::PlaybackEngine::frameReady);
+        Project p = project();
+        const Id clipId = p.timeline().tracks()[0].clips[0].id;
+        QVERIFY(p.timeline().trimClipEnd(clipId, 50, p.sourceLookup()));
+        engine.setProject(p);
+        constexpr FrameCount target = 15;
+        engine.seek(target);
+        const QImage initial = waitForFrameAt(frames, target);
+        QCOMPARE(initial.size(), QSize(160, 90));
+        QVERIFY(isCloseTo(averageColor(initial), Qt::red));
+
+        const qint64 initialRenders = engine.renderedFrameCount();
+        for (int repeat = 0; repeat < 8; ++repeat) {
+            // Settle each request before the next so queue coalescing cannot
+            // hide the repeated native decode that this case is checking.
+            frames.clear();
+            engine.seek(target);
+            const QImage repeated = waitForFrameAt(frames, target);
+            QCOMPARE(repeated, initial);
+            QCOMPARE(engine.renderedFrameCount(), initialRenders);
+            QCOMPARE(engine.position(), target);
+        }
+
+        frames.clear();
+        engine.setMaximumPreviewSize(QSize(80, 80));
+        const QImage resized = waitForFrameAt(frames, target);
+        QCOMPARE(resized.size(), QSize(80, 46));
+        QVERIFY(isCloseTo(averageColor(resized), Qt::red));
+        QCOMPARE(engine.renderedFrameCount(), initialRenders + 1);
+
+        frames.clear();
+        QVERIFY(p.timeline().slipClip(clipId, 25, p.sourceLookup()));
+        engine.setProject(p);
+        const QImage edited = waitForFrameAt(frames, target);
+        QCOMPARE(edited.size(), resized.size());
+        QVERIFY(isCloseTo(averageColor(edited), Qt::green));
+        QCOMPARE(engine.renderedFrameCount(), initialRenders + 2);
+        QVERIFY(!engine.isPlaying());
     }
 
     void previewSizeIsBounded()
@@ -279,6 +379,126 @@ private slots:
                  "A single-frame preview loop is rendering without frame pacing.");
         engine.pause();
         QVERIFY(QTest::qWaitFor([&] { return !engine.isPlaying(); }, 2000));
+    }
+
+    void singleFramePreviewHandlesQueuedTail_data()
+    {
+        QTest::addColumn<int>("action");
+        QTest::newRow("natural-drain") << 0;
+        QTest::newRow("explicit-pause") << 1;
+        QTest::newRow("stuck-device-fallback") << 2;
+    }
+
+    void singleFramePreviewHandlesQueuedTail()
+    {
+        QFETCH(int, action);
+        Project p = project();
+        const Id id = p.timeline().tracks()[0].clips.front().id;
+        QVERIFY(p.timeline().trimClipEnd(id, 1, p.sourceLookup()));
+        QCOMPARE(p.timeline().duration(), FrameCount{1});
+
+        auto output = std::make_unique<HeldTailAudioOutput>();
+        auto* const device = output.get();
+        playback::PlaybackEngine engine(nullptr, std::move(output));
+        engine.setMaximumPreviewSize(QSize(160, 90));
+        engine.setProject(p);
+        engine.play();
+
+        // The mock deliberately holds the queue. On the old EOF path the drop
+        // occurs before playback ever asks whether its final block was consumed.
+        QVERIFY(QTest::qWaitFor([&] { return device->observedTail || device->droppedBlocks > 0; },
+                                2500));
+        QCOMPARE(device->writtenSampleFrames.load(), 1920);
+        QVERIFY(device->observedTail);
+        QCOMPARE(device->droppedBlocks.load(), 0);
+        QVERIFY(engine.isPlaying());
+
+        if (action == 0) {
+            device->consume();
+        } else if (action == 1) {
+            engine.pause();
+        }
+        QTimer volumeUpdates;
+        if (action == 2) {
+            // Notifications must not restart the deadline on a stuck queue.
+            connect(&volumeUpdates, &QTimer::timeout, &engine, [&] { engine.setVolume(0.75); });
+            volumeUpdates.start(25);
+        }
+        const int stopTimeoutMs = action == 2 ? 4000 : 1200;
+        const int expectedDrops = action == 0 ? 0 : 1;
+        QVERIFY(QTest::qWaitFor(
+            [&] { return !engine.isPlaying() && device->droppedBlocks.load() == expectedDrops; },
+            stopTimeoutMs));
+        QCOMPARE(device->droppedBlocks.load(), expectedDrops);
+        QCOMPARE(engine.position(), FrameCount{0});
+    }
+
+    void seekInterruptsEofTailAndProjectEditInvalidatesPausedPixels()
+    {
+        Project p = project();
+        const Id clipId = p.timeline().tracks()[0].clips.front().id;
+        QVERIFY(p.timeline().trimClipEnd(clipId, 1, p.sourceLookup()));
+
+        auto output = std::make_unique<HeldTailAudioOutput>();
+        auto* const device = output.get();
+        playback::PlaybackEngine engine(nullptr, std::move(output));
+        QSignalSpy frames(&engine, &playback::PlaybackEngine::frameReady);
+        QSignalSpy rebuilt(&engine, &playback::PlaybackEngine::warningsChanged);
+        engine.setMaximumPreviewSize(QSize(160, 90));
+        engine.setProject(p);
+        engine.play();
+
+        QVERIFY(QTest::qWaitFor([&] { return device->observedWrite == 1 && !rebuilt.isEmpty(); },
+                                2500));
+        const qint64 rendersAtTail = engine.renderedFrameCount();
+        rebuilt.clear();
+        engine.setMaximumPreviewSize(QSize(80, 80));
+        QVERIFY(QTest::qWaitFor([&] { return !rebuilt.isEmpty(); }, 800));
+        const int tailChecksAfterRebuild = device->pollsWithQueuedAudio.load();
+        QVERIFY(QTest::qWaitFor(
+            [&] { return device->pollsWithQueuedAudio > tailChecksAfterRebuild; }, 500));
+        // A resize wakes playback and rebuilds the MLT profile, but it must
+        // not decode the final frame again or append a duplicate audio block.
+        QCOMPARE(engine.renderedFrameCount(), rendersAtTail);
+        QCOMPARE(device->writes.load(), 1);
+        QCOMPARE(device->droppedBlocks.load(), 0);
+
+        engine.seek(0);
+        QVERIFY(QTest::qWaitFor([&] { return device->observedWrite == 2; }, 1200));
+        // Seek interrupted EOF and discarded only the old tail, then played a
+        // new block from the requested position. It did not wait for the timeout.
+        QCOMPARE(device->droppedBlocks.load(), 1);
+        QVERIFY(engine.isPlaying());
+
+        frames.clear();
+        engine.pause();
+        QVERIFY(QTest::qWaitFor([&] { return !engine.isPlaying() && device->droppedBlocks == 2; },
+                                1200));
+        const QImage resized = waitForFrameAt(frames, 0);
+        QCOMPARE(resized.size(), QSize(80, 46));
+        QVERIFY(isCloseTo(averageColor(resized), Qt::red));
+
+        frames.clear();
+        const qint64 pausedRenders = engine.renderedFrameCount();
+        engine.seek(0);
+        QCOMPARE(waitForFrameAt(frames, 0), resized);
+        QCOMPARE(engine.renderedFrameCount(), pausedRenders);
+
+        // Queue cached old pixels and then replace the graph at the same
+        // position without first dispatching any GUI callback.
+        frames.clear();
+        QVERIFY(p.timeline().slipClip(clipId, 30, p.sourceLookup()));
+        engine.seek(0);
+        engine.setProject(p);
+        engine.seek(0);
+        const QImage edited = waitForFrameAt(frames, 0);
+        QCOMPARE(edited.size(), resized.size());
+        QVERIFY(isCloseTo(averageColor(edited), Qt::green));
+        for (const auto& args : std::as_const(frames)) {
+            QVERIFY(isCloseTo(averageColor(args.at(0).value<QImage>()), Qt::green));
+        }
+        QCOMPARE(engine.renderedFrameCount(), pausedRenders + 1);
+        QCOMPARE(device->writes.load(), 2);
     }
 
     void pauseStopsAdvancing()

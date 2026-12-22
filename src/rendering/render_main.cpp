@@ -183,7 +183,10 @@ int main(int argc, char** argv)
                                            QStringLiteral("Export without audio."));
     const QCommandLineOption refuseOutputOption(
         QStringLiteral("refuse-existing-output"),
-        QStringLiteral("Fail rather than replace any existing destination file."));
+        QStringLiteral("Fail rather than replace a destination (the default)."));
+    const QCommandLineOption replaceOutputOption(
+        QStringLiteral("replace-existing-output"),
+        QStringLiteral("Replace an existing destination after the new export is verified."));
     const QCommandLineOption noUpscaleOption(
         QStringLiteral("no-upscale"),
         QStringLiteral("Keep the source resolution if already smaller than the requested size."));
@@ -201,12 +204,20 @@ int main(int argc, char** argv)
         QStringLiteral("Check the installation: generate sample media in <directory>, edit and "
                        "export it, and report each step. Exits with 0 when everything works."),
         QStringLiteral("directory"));
-    parser.addOptions({projectOption, outputOption, shortSideOption, widthOption, fpsOption,
-                       startFrameOption, endFrameOption, crfOption, presetOption, audioOption,
-                       renderTokenOption, noAudioOption, refuseOutputOption, noUpscaleOption,
-                       watchStdinOption, selfTestOption, inspectProjectOption, listPresetsOption,
-                       buildInfoOption});
+    parser.addOptions(
+        {projectOption,      outputOption,         shortSideOption,   widthOption,
+         fpsOption,          startFrameOption,     endFrameOption,    crfOption,
+         presetOption,       audioOption,          renderTokenOption, noAudioOption,
+         refuseOutputOption, replaceOutputOption,  noUpscaleOption,   watchStdinOption,
+         selfTestOption,     inspectProjectOption, listPresetsOption, buildInfoOption});
     parser.process(app);
+
+    if (parser.isSet(refuseOutputOption) && parser.isSet(replaceOutputOption)) {
+        emitError(makeError(
+            ErrorCode::InvalidArgument,
+            QStringLiteral("--refuse-existing-output and --replace-existing-output conflict.")));
+        return protocol::BadArguments;
+    }
 
     if (parser.isSet(buildInfoOption)) {
         // This does not initialize MLT, decode source media or open a project.
@@ -341,7 +352,7 @@ int main(int argc, char** argv)
     settings.speedPreset = parser.value(presetOption);
     settings.frameRate = parser.value(fpsOption);
     settings.includeAudio = !parser.isSet(noAudioOption);
-    settings.protectExistingOutput = parser.isSet(refuseOutputOption);
+    settings.protectExistingOutput = !parser.isSet(replaceOutputOption);
     settings.avoidUpscaling = parser.isSet(noUpscaleOption);
     if (!ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6) {
         emitError(makeError(ErrorCode::InvalidArgument,

@@ -34,9 +34,13 @@ or below it. The options are the export settings of the editor:
 | `--preset <name>` | Encoder speed, from `ultrafast` to `veryslow` | `medium` |
 | `--audio-bitrate <kbps>` | AAC bitrate | `192` |
 | `--no-audio` | Write a video without sound | |
+| `--replace-existing-output` | Allow replacing the destination only after the new output passes verification | off |
 
 The output is H.264 video with AAC audio, the same as an export from the editor, and it is
 checked before it is kept. If rendering fails or is cancelled, no partial file is left behind.
+Normal CLI exports protect existing destinations by default, including files created by another
+process during rendering. Pass `--replace-existing-output` only if replacement is intended.
+The older `--refuse-existing-output` flag remains accepted and cannot be combined with replacement.
 
 ## Discovering export presets (v1.4 development)
 

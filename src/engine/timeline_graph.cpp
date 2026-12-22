@@ -13,6 +13,7 @@
 #include <QUuid>
 #include <mlt++/Mlt.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace ft::engine {
@@ -70,6 +71,43 @@ QString keyframes(std::initializer_list<std::pair<FrameCount, double>> points)
     return parts.join(QLatin1Char(';'));
 }
 
+/// One frame-domain envelope for video alpha and audio dB. The offset
+/// preserves the visible clip start when an incoming transition adds handles.
+QString clipFadeAnimation(const Clip& clip, FrameCount offset, double full, double floorLevel)
+{
+    const bool fadesIn = clip.properties.fadeIn > 0;
+    const bool fadesOut = clip.properties.fadeOut > 0;
+    if (!fadesIn && !fadesOut) {
+        return QString::number(full, 'g', 6);
+    }
+    // These cuts have no sample that can be at full level without conflicting
+    // with a requested endpoint. Put the whole cut at its fade floor.
+    if (clip.duration == 1 || (clip.duration == 2 && fadesIn && fadesOut)) {
+        return QString::number(floorLevel, 'g', 6);
+    }
+
+    const FrameCount first = offset;
+    const FrameCount last = offset + clip.duration - 1;
+    // Fit full level into the sampled window. If the ramps meet, give
+    // them one shared peak before the last sample instead of a duplicate key.
+    const FrameCount riseEnd =
+        fadesIn ? std::min(first + clip.properties.fadeIn, last - (fadesOut ? 1 : 0)) : first;
+    const FrameCount fallStart =
+        fadesOut ? std::max(riseEnd, last - clip.properties.fadeOut) : last;
+    QStringList points;
+    if (fadesIn) {
+        points << keyframes({{first, floorLevel}});
+    }
+    points << keyframes({{riseEnd, full}});
+    if (fallStart > riseEnd) {
+        points << keyframes({{fallStart, full}});
+    }
+    if (fadesOut) {
+        points << keyframes({{last, floorLevel}});
+    }
+    return points.join(QLatin1Char(';'));
+}
+
 /// Applies the clip's audio gain, mute and fades. @p offset is the number of extra frames the
 /// cut starts before the clip's visible start (the handle of an incoming transition).
 void attachAudioFilters(Mlt::Profile& profile, Mlt::Producer& cut, const Clip& clip,
@@ -93,22 +131,9 @@ void attachAudioFilters(Mlt::Profile& profile, Mlt::Producer& cut, const Clip& c
     } else if (p.fadeIn == 0 && p.fadeOut == 0) {
         volume.set("gain", p.gain);
     } else {
-        const double base = gainToDecibels(p.gain);
-        const FrameCount first = offset;
-        const FrameCount last = offset + clip.duration - 1;
-        QStringList points;
-        if (p.fadeIn > 0) {
-            points << keyframes({{first, kSilenceDb}, {first + p.fadeIn, base}});
-        } else {
-            points << keyframes({{first, base}});
-        }
-        if (p.fadeOut > 0) {
-            points << keyframes({{std::max<FrameCount>(last - p.fadeOut, first + p.fadeIn), base},
-                                 {last, kSilenceDb}});
-        } else {
-            points << keyframes({{last, base}});
-        }
-        volume.set("level", points.join(QLatin1Char(';')).toUtf8().constData());
+        const QString envelope =
+            clipFadeAnimation(clip, offset, gainToDecibels(p.gain), kSilenceDb);
+        volume.set("level", envelope.toUtf8().constData());
     }
     cut.attach(volume);
 }
@@ -290,18 +315,8 @@ void attachVideoFilters(Mlt::Profile& profile, Mlt::Producer& cut, const Clip& c
         if (alpha.is_valid()) {
             alpha.set_in_and_out(cut.get_in(), cut.get_out());
             alpha.set("level", 1.0);
-            const FrameCount first = offset;
-            const FrameCount last = offset + clip.duration - 1;
-            const double full = v.opacity;
-            QStringList points;
-            points << (p.fadeIn > 0 ? keyframes({{first, 0.0}, {first + p.fadeIn, full}})
-                                    : keyframes({{first, full}}));
-            points << (p.fadeOut > 0
-                           ? keyframes(
-                                 {{std::max<FrameCount>(last - p.fadeOut, first + p.fadeIn), full},
-                                  {last, 0.0}})
-                           : keyframes({{last, full}}));
-            alpha.set("alpha", points.join(QLatin1Char(';')).toUtf8().constData());
+            const QString envelope = clipFadeAnimation(clip, offset, v.opacity, 0.0);
+            alpha.set("alpha", envelope.toUtf8().constData());
             cut.attach(alpha);
         }
     }

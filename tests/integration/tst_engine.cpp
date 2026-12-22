@@ -833,6 +833,56 @@ private slots:
                  qPrintable(QStringLiteral("%1 %2 %3").arg(start).arg(middle).arg(end)));
     }
 
+    void shortFadesKeepDistinctVideoAndAudioEndpoints_data()
+    {
+        QTest::addColumn<int>("fadeIn");
+        QTest::addColumn<int>("fadeOut");
+        QTest::addColumn<QString>("frames");
+        QTest::newRow("one-frame-fade-in") << 1 << 0 << QStringLiteral("0");
+        QTest::newRow("one-frame-fade-out") << 0 << 1 << QStringLiteral("0");
+        QTest::newRow("two-frame-opposing-fades") << 1 << 1 << QStringLiteral("00");
+        QTest::newRow("ramps-meet-before-endpoint") << 2 << 1 << QStringLiteral("010");
+        QTest::newRow("whole-clip-fade-in") << 4 << 0 << QStringLiteral("0..1");
+        QTest::newRow("whole-clip-fade-out") << 0 << 4 << QStringLiteral("1..0");
+    }
+
+    void shortFadesKeepDistinctVideoAndAudioEndpoints()
+    {
+        QFETCH(int, fadeIn);
+        QFETCH(int, fadeOut);
+        QFETCH(QString, frames);
+        const auto& caps = engine::MltRuntime::capabilities();
+        if (!caps.brightnessFilter || !caps.volumeFilter) {
+            QSKIP("Both brightness and volume filters are needed for this regression");
+        }
+        QList<Id> ids;
+        Project p = projectWith({m_media.red}, &ids);
+        QCOMPARE(ids.size(), 1);
+        Clip clip = clipOf(ids[0], 0, 10, frames.size());
+        clip.properties.fadeIn = fadeIn;
+        clip.properties.fadeOut = fadeOut;
+        QVERIFY(p.timeline().insertClip(p.timeline().tracks()[0].id, clip, p.sourceLookup()));
+        QCOMPARE(p.timeline().duration(), FrameCount{frames.size()});
+
+        for (qsizetype i = 0; i < frames.size(); ++i) {
+            if (frames[i] == QLatin1Char('.')) {
+                continue;
+            }
+            const QImage image = renderAt(p, i);
+            QVERIFY(!image.isNull());
+            const QColor color = averageColor(image);
+            const int peak = audioPeakAt(p, i);
+            QVERIFY(peak >= 0);
+            if (frames[i] == QLatin1Char('0')) {
+                QVERIFY2(isCloseTo(color, Qt::black, 26), qPrintable(color.name()));
+                QVERIFY2(peak < 50, qPrintable(QString::number(peak)));
+            } else {
+                QVERIFY2(isCloseTo(color, Qt::red, 26), qPrintable(color.name()));
+                QVERIFY2(peak > 1000, qPrintable(QString::number(peak)));
+            }
+        }
+    }
+
     void pictureAdjustments()
     {
         if (!engine::MltRuntime::capabilities().eqFilter) {

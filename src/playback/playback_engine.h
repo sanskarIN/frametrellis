@@ -15,6 +15,8 @@
 
 namespace ft::playback {
 
+class AudioOutput;
+
 /// Real-time preview of a project's timeline.
 ///
 /// A dedicated worker thread owns every MLT object (profile, graph builder, tractor), renders
@@ -32,6 +34,8 @@ class PlaybackEngine : public QObject
 
 public:
     explicit PlaybackEngine(QObject* parent = nullptr);
+    /// Supplies an audio backend for preview. Its operations run on the playback worker.
+    PlaybackEngine(QObject* parent, std::unique_ptr<AudioOutput> audioOutput);
     ~PlaybackEngine() override;
 
     void setProject(const Project& project);

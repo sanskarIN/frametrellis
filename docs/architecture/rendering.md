@@ -70,6 +70,18 @@ Succeeded, Failed, Cancelled ─► Starting (retry)
 7. Atomically replaces the destination (`rename` / `MoveFileExW`). An existing file is never
    touched unless the export succeeded.
 
+### Short clip fade boundaries
+
+Preview and export share the MLT clip fade envelope. Fade-in starts at the first
+visible sample and fade-out reaches its floor at the final visible sample. The
+audio floor is -90 dB and the picture floor is zero alpha, so it reveals lower
+tracks or black. A one-frame cut with a fade has only an endpoint and stays at
+the floor; a two-frame cut with both fades has two endpoints and no full-level
+interior frame. If two longer ramps meet they share one full-level peak before
+the fade-out endpoint. A sole fade spanning the whole cut uses the actual first
+and last frames, not a point past the cut. Incoming transition handles do not
+change the visible start used to position the envelope.
+
 ### Export reliability and diagnostics
 
 The renderer exclusively reserves its private temporary output before creating the

@@ -132,7 +132,7 @@ QString ProjectController::autosavePath() const
     if (!m_activeRecoveryAutosave.isEmpty()) {
         return m_activeRecoveryAutosave;
     }
-    const QString canonical = canonicalAutosavePath();
+    QString canonical = canonicalAutosavePath();
     if (!m_skippedAutosaves.contains(autosaveKey(canonical))) {
         return canonical;
     }

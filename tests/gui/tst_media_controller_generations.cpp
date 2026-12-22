@@ -260,9 +260,9 @@ private slots:
                     updated.save(candidate) && QFileInfo(candidate).size() != originalBytes;
             } else if (change == 2) {
                 QFile file(candidate);
-                mutationSucceeded = file.open(QIODevice::ReadWrite) &&
-                                    file.setFileTime(originalTime.addSecs(120),
-                                                     QFileDevice::FileModificationTime);
+                mutationSucceeded =
+                    file.open(QIODevice::ReadWrite) &&
+                    file.setFileTime(originalTime.addSecs(120), QFileDevice::FileModificationTime);
                 file.close();
                 const QFileInfo observed(candidate);
                 mutationSucceeded = mutationSucceeded && observed.size() == originalBytes &&
@@ -282,8 +282,8 @@ private slots:
             QCOMPARE(loaded->status, MediaStatus::Online);
             QVERIFY(f.project.isModified());
             QCOMPARE(f.project.undoText(), QStringLiteral("Relink Missing Media"));
-            QVERIFY(summary.startsWith(
-                QStringLiteral("Relinked 2 missing media file(s), skipped 0 ")));
+            QVERIFY(
+                summary.startsWith(QStringLiteral("Relinked 2 missing media file(s), skipped 0 ")));
             QVERIFY(f.project.project().asset(second.id));
             QCOMPARE(f.project.project().asset(second.id)->filePath, secondCandidate);
             QCOMPARE(f.project.project().asset(second.id)->status, MediaStatus::Online);
@@ -305,8 +305,8 @@ private slots:
             QCOMPARE(*loaded, missing);
             QVERIFY(!f.project.isModified());
             QVERIFY(!f.project.canRedo());
-            QVERIFY(summary.startsWith(
-                QStringLiteral("Relinked 0 missing media file(s), skipped 1 ")));
+            QVERIFY(
+                summary.startsWith(QStringLiteral("Relinked 0 missing media file(s), skipped 1 ")));
             QVERIFY(summary.contains(QStringLiteral("1 replacement file(s) changed")));
         }
     }

@@ -18,7 +18,6 @@
 #include "ui/title_image.h"
 
 #include <QClipboard>
-#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -253,83 +252,6 @@ private slots:
         QCOMPARE(QSettings().value(QStringLiteral("app/whatsNewSeenVersion")).toString(),
                  featuredRelease ? highlightsVersion : QString());
         screenshot(QStringLiteral("02-empty-workspace"));
-    }
-
-    void failedStartupRecoveryCanOfferOlderBackup()
-    {
-        // A second window takes the real startup path, isolated from the
-        // main test window's state and any other recovery fixture.
-        const QString prevAppName = QCoreApplication::applicationName();
-        QCoreApplication::setApplicationName(QStringLiteral("tst_gui_recovery-") + createId());
-        const auto restoreAppName = qScopeGuard(
-            [&] { QCoreApplication::setApplicationName(prevAppName); });
-        const QString autosaveDir = ui::ProjectController::autosaveDirectory();
-        QVERIFY(QDir().mkpath(autosaveDir));
-        const QDir dir(autosaveDir);
-        const Project older = Project::createNew(QStringLiteral("Older startup backup"), {});
-        const QString olderFile = dir.filePath(older.id() + QStringLiteral(".ftproj"));
-        const QString broken = dir.filePath(QStringLiteral("interrupted.ftproj"));
-        const auto removeFixtures = qScopeGuard([&] {
-            QFile::remove(olderFile);
-            QFile::remove(olderFile + QStringLiteral(".json"));
-            QFile::remove(broken);
-            QDir().rmdir(autosaveDir);
-            QDir().rmdir(QFileInfo(autosaveDir).absolutePath());
-        });
-        QVERIFY(project_format::saveToFile(older, olderFile));
-        {
-            QFile file(olderFile);
-            QVERIFY(file.open(QIODevice::ReadWrite));
-            QVERIFY(file.setFileTime(QDateTime::currentDateTimeUtc().addSecs(-120),
-                                     QFileDevice::FileModificationTime));
-        }
-        {
-            QFile file(broken);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QVERIFY(file.write("interrupted") > 0);
-        }
-
-        const Status status = engine::MltRuntime::initialize();
-        QVERIFY(status);
-        ui::AppController app(status, QStringLiteral(FT_RENDER_HELPER));
-        QQmlApplicationEngine qml;
-        qml.addImageProvider(QStringLiteral("ft-thumbnail"), app.createThumbnailProvider());
-        qml.addImageProvider(QStringLiteral("ft-waveform"), app.createWaveformProvider());
-        qml.setInitialProperties({{QStringLiteral("app"), QVariant::fromValue(&app)}});
-        qml.loadFromModule("FrameTrellis", "Main");
-        QVERIFY(!qml.rootObjects().isEmpty());
-        QQuickWindow* window = qobject_cast<QQuickWindow*>(qml.rootObjects().first());
-        QVERIFY(window);
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        QObject* recovery = window->findChild<QObject*>(QStringLiteral("recoveryDialog"));
-        QObject* error = window->findChild<QObject*>(QStringLiteral("messageBox"));
-        QVERIFY(recovery);
-        QVERIFY(error);
-        QTRY_VERIFY(recovery->property("visible").toBool());
-        QCOMPARE(app.project()->recovery().value(QStringLiteral("autosavePath")).toString(),
-                 broken);
-        const Id initialId = app.project()->project().id();
-        QQuickItem* recover = findItem(window->contentItem(),
-                                      QStringLiteral("recoveryDialogAccept"));
-        QVERIFY(recover);
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, centreOf(recover));
-        QTRY_VERIFY(error->property("visible").toBool());
-        QVERIFY(!recovery->property("visible").toBool());
-        QCOMPARE(app.project()->project().id(), initialId);
-        QVERIFY2(error->property("message").toString().contains(QStringLiteral("left untouched")),
-                 "Recovery error must explain that the failed backup is retained");
-        QVERIFY(QMetaObject::invokeMethod(error, "accept"));
-        QTRY_VERIFY(recovery->property("visible").toBool());
-        QCOMPARE(app.project()->recovery().value(QStringLiteral("autosavePath")).toString(),
-                 olderFile);
-        recover = findItem(window->contentItem(), QStringLiteral("recoveryDialogAccept"));
-        QVERIFY(recover);
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, centreOf(recover));
-        QTRY_COMPARE(app.project()->project().id(), older.id());
-        QVERIFY(app.project()->isModified());
-        QFile failed(broken);
-        QVERIFY(failed.open(QIODevice::ReadOnly));
-        QCOMPARE(failed.readAll(), QByteArray("interrupted"));
     }
 
     void whatsNewDialogIsReadOnlyAndCanBeReopenedOffline()

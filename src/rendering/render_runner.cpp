@@ -475,12 +475,12 @@ Status RenderRunner::run(const std::atomic<bool>& cancelRequested, const Started
     }
     if (!renderedMp4CountMatches(videoSamples, static_cast<std::uint64_t>(total))) {
         QFile::remove(partPath);
-        return makeError(ErrorCode::Io, QStringLiteral("The rendered video frame count was incorrect."),
-                         QStringLiteral("Expected %1 video samples; found %2.")
-                             .arg(total)
-                             .arg(videoSamples
-                                      ? QString::number(static_cast<qulonglong>(*videoSamples))
-                                      : QStringLiteral("an unreadable sample table")));
+        return makeError(
+            ErrorCode::Io, QStringLiteral("The rendered video frame count was incorrect."),
+            QStringLiteral("Expected %1 video samples; found %2.")
+                .arg(total)
+                .arg(videoSamples ? QString::number(static_cast<qulonglong>(*videoSamples))
+                                  : QStringLiteral("an unreadable sample table")));
     }
     if (progress) {
         progress(Progress{total, total});

@@ -583,12 +583,12 @@ void ProjectController::autosave()
     const QString path = autosavePath();
     const QFileInfo body(path);
     const QFileInfo sidecar(path + QStringLiteral(".json"));
-    const bool occupied = body.exists() || body.isSymLink() || sidecar.exists() ||
-                          sidecar.isSymLink();
+    const bool occupied =
+        body.exists() || body.isSymLink() || sidecar.exists() || sidecar.isSymLink();
     if (occupied && !ownsAutosave(path, m_autosaveReceipt)) {
         if (!std::exchange(m_reportedAutosaveCollision, true)) {
-            emit statusMessage(QStringLiteral(
-                "Autosave paused to preserve an existing backup. Save your project to keep these edits."));
+            emit statusMessage(QStringLiteral("Autosave paused to preserve an existing backup. "
+                                              "Save your project to keep these edits."));
         }
         return;
     }
@@ -661,8 +661,7 @@ bool ProjectController::writeAutosave(const QString& originalPath)
 
 bool ProjectController::ownsAutosave(const QString& path, const AutosaveReceipt& receipt)
 {
-    return !receipt.path.isEmpty() && receipt.path == path &&
-           !receipt.projectDigest.isEmpty() &&
+    return !receipt.path.isEmpty() && receipt.path == path && !receipt.projectDigest.isEmpty() &&
            matchesAutosaveMetadata(path + QStringLiteral(".json"), receipt.metadata) &&
            autosaveDigest(path) == receipt.projectDigest;
 }
@@ -744,11 +743,12 @@ bool ProjectController::recoverAutosave()
         m_skippedAutosaves.insert(autosaveKey(autosaveFile));
         scanAutosaves();
         const Error& reason = project.error();
-        reportError(QStringLiteral("The recovered project could not be opened"),
-                    makeError(reason.code,
-                              reason.message + QStringLiteral("\n\nThe backup was left untouched: %1")
-                                                   .arg(QDir::toNativeSeparators(autosaveFile)),
-                              reason.detail));
+        reportError(
+            QStringLiteral("The recovered project could not be opened"),
+            makeError(reason.code,
+                      reason.message + QStringLiteral("\n\nThe backup was left untouched: %1")
+                                           .arg(QDir::toNativeSeparators(autosaveFile)),
+                      reason.detail));
         return false;
     }
     // The recovered document starts unsaved: "Save" asks for a file name and "Save As" may
@@ -796,7 +796,8 @@ void ProjectController::discardAutosave()
         } else {
             // Do not loop back to a backup we could not remove or remove its metadata alone.
             m_skippedAutosaves.insert(autosaveKey(autosaveFile));
-            emit statusMessage(QStringLiteral("Could not discard the backup. It was left in place."));
+            emit statusMessage(
+                QStringLiteral("Could not discard the backup. It was left in place."));
         }
     }
     scanAutosaves();

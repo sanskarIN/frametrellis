@@ -1598,8 +1598,8 @@ private slots:
             // Export the full 50-frame edit. Only the interior audio clip is one frame.
             ExportSettings settings;
             settings.outputPath = m_dir.filePath(
-                QStringLiteral("interior-%1.mp4").arg(mute ? QStringLiteral("muted")
-                                                          : QStringLiteral("audible")));
+                QStringLiteral("interior-%1.mp4")
+                    .arg(mute ? QStringLiteral("muted") : QStringLiteral("audible")));
             settings.speedPreset = QStringLiteral("ultrafast");
             RenderJob job(QStringLiteral(FT_RENDER_HELPER));
             QSignalSpy finished(&job, &RenderJob::finished);
@@ -1612,7 +1612,8 @@ private slots:
             QVERIFY(info->hasAudio);
             QVERIFY(info->hasVideo);
             auto profile = engine::createProfile(160, 90, p.settings().frameRate);
-            const QByteArray resource = QByteArrayLiteral("avformat:") + settings.outputPath.toUtf8();
+            const QByteArray resource =
+                QByteArrayLiteral("avformat:") + settings.outputPath.toUtf8();
             Mlt::Producer output(*profile, resource.constData());
             QVERIFY(output.is_valid());
             QCOMPARE(static_cast<int>(output.get_playtime()), 50);

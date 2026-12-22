@@ -539,8 +539,9 @@ Result<GraphBuildResult> TimelineGraphBuilder::build(const Project& project,
                 if (track.kind == TrackKind::Audio && track.transitions.empty() &&
                     asset->info.kind == MediaKind::Audio && length == 1) {
                     if (audioWitnessKey.isEmpty()) {
-                        audioWitnessKey = QByteArrayLiteral("ft.oneFrameAudio.") +
-                                          QUuid::createUuid().toString(QUuid::WithoutBraces).toLatin1();
+                        audioWitnessKey =
+                            QByteArrayLiteral("ft.oneFrameAudio.") +
+                            QUuid::createUuid().toString(QUuid::WithoutBraces).toLatin1();
                     }
                     if (!attachAudioWitness(*cut, audioWitnessKey, witnessCutAudio)) {
                         return makeError(ErrorCode::Engine,

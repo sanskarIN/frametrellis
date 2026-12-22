@@ -16,10 +16,9 @@
 #include <QTest>
 #include <QtEndian>
 
-#include <cstring>
-
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <limits>
 #include <thread>
 #include <utility>
@@ -89,15 +88,14 @@ private slots:
         };
         const auto verify = [](const QByteArray& bytes, std::uint64_t expected) {
             const auto size = static_cast<std::uint64_t>(bytes.size());
-            const auto count = renderedMp4VideoSamples(size, [&](std::uint64_t at,
-                                                                  unsigned char* out,
-                                                                  unsigned length) {
-                if (at > size || length > size - at) {
-                    return false;
-                }
-                std::memcpy(out, bytes.constData() + at, length);
-                return true;
-            });
+            const auto count = renderedMp4VideoSamples(
+                size, [&](std::uint64_t at, unsigned char* out, unsigned length) {
+                    if (at > size || length > size - at) {
+                        return false;
+                    }
+                    std::memcpy(out, bytes.constData() + at, length);
+                    return true;
+                });
             return renderedMp4CountMatches(count, expected);
         };
         const auto audio = track("soun", 20);

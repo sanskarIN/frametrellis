@@ -195,8 +195,8 @@ private slots:
             QVERIFY(firstLaunch.recoverAutosave());
             QCOMPARE(firstLaunch.project().id(), lostEdit.id());
             QVERIFY(firstLaunch.isModified());
-            const QStringList generated = dir.entryList(
-                {lostEdit.id() + QStringLiteral("-recovered-*.ftproj")}, QDir::Files);
+            const QStringList generated =
+                dir.entryList({lostEdit.id() + QStringLiteral("-recovered-*.ftproj")}, QDir::Files);
             QCOMPARE(generated.size(), 1);
             alternate = dir.filePath(generated.first());
             QVERIFY(firstLaunch.renameProject(QStringLiteral("Further recovered edit")));
@@ -260,8 +260,7 @@ private slots:
     {
         const QString autosaveDir = ui::ProjectController::autosaveDirectory();
         QVERIFY(QDir().mkpath(autosaveDir));
-        const QString backup =
-            QDir(autosaveDir).filePath(createId() + QStringLiteral(".ftproj"));
+        const QString backup = QDir(autosaveDir).filePath(createId() + QStringLiteral(".ftproj"));
         {
             QFile file(backup);
             QVERIFY(file.open(QIODevice::WriteOnly));
@@ -291,9 +290,8 @@ private slots:
         ui::ProjectController controller;
         QVERIFY(controller.renameProject(QStringLiteral("Saved state")));
         QVERIFY(controller.saveAs(savedPath));
-        const QString backup =
-            QDir(ui::ProjectController::autosaveDirectory())
-                .filePath(controller.project().id() + QStringLiteral(".ftproj"));
+        const QString backup = QDir(ui::ProjectController::autosaveDirectory())
+                                   .filePath(controller.project().id() + QStringLiteral(".ftproj"));
         const QString meta = backup + QStringLiteral(".json");
         const auto cleanup = qScopeGuard([&] {
             QFile::remove(backup);
@@ -429,8 +427,7 @@ private slots:
         const Project saved = Project::createNew(QStringLiteral("Saved edit"), {});
         Project draft = saved;
         draft.setName(QStringLiteral("Previous unsaved edit"));
-        const QString original = m_dir.filePath(
-            saved.id() + QStringLiteral(".ftproj"));
+        const QString original = m_dir.filePath(saved.id() + QStringLiteral(".ftproj"));
         QVERIFY(project_format::saveToFile(saved, original));
         const QDir dir(ui::ProjectController::autosaveDirectory());
         QVERIFY(QDir().mkpath(dir.path()));
@@ -462,7 +459,8 @@ private slots:
         current.autosave();
         current.autosave();
         QCOMPARE(status.size(), 1);
-        QVERIFY(status.constFirst().constFirst().toString().contains(QStringLiteral("Autosave paused")));
+        QVERIFY(status.constFirst().constFirst().toString().contains(
+            QStringLiteral("Autosave paused")));
         QVERIFY(current.isModified());
         QCOMPARE(QFileInfo::exists(backup), bodyExists);
         QCOMPARE(QFileInfo::exists(metadata), metadataExists);
@@ -499,8 +497,8 @@ private slots:
     void openingAndSavingDoNotRetireAnUnownedBackup()
     {
         QFETCH(bool, saveAs);
-        const QString stem = saveAs ? QStringLiteral("ownership-save")
-                                    : QStringLiteral("ownership-replace");
+        const QString stem =
+            saveAs ? QStringLiteral("ownership-save") : QStringLiteral("ownership-replace");
         const QString original = m_dir.filePath(stem + QStringLiteral(".ftproj"));
         const Project saved = Project::createNew(QStringLiteral("Saved edit"), {});
         QVERIFY(project_format::saveToFile(saved, original));

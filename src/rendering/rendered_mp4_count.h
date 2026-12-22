@@ -9,7 +9,11 @@
 namespace ft::rendering {
 namespace rendered_mp4_detail {
 
-struct Range { std::uint64_t begin; std::uint64_t end; };
+struct Range
+{
+    std::uint64_t begin;
+    std::uint64_t end;
+};
 using U64 = std::uint64_t;
 constexpr U64 tag(const char (&s)[5])
 {
@@ -26,12 +30,16 @@ inline U64 be(const unsigned char* p, unsigned count)
 }
 
 // Fixed-depth traversal only; never loads sample data or allocates based on file content.
-template <typename Read> class Reader
+template <typename Read>
+class Reader
 {
 public:
-    explicit Reader(Read& read) : m_read(read) {}
+    explicit Reader(Read& read)
+        : m_read(read)
+    {}
 
-    template <typename Visit> bool boxes(Range r, Visit visit)
+    template <typename Visit>
+    bool boxes(Range r, Visit visit)
     {
         for (U64 p = r.begin; p < r.end;) {
             std::array<unsigned char, 8> bytes{};

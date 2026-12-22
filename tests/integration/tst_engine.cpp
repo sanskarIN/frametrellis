@@ -1018,9 +1018,10 @@ private slots:
                                 QVERIFY(peakLevel(reference) > 1000);
                             }
                         }
-                        QVERIFY2(audio.samples == reference,
-                                 qPrintable(QStringLiteral("duration %1, mute mask %2")
-                                                .arg(length).arg(mask)));
+                        QVERIFY2(
+                            audio.samples == reference,
+                            qPrintable(
+                                QStringLiteral("duration %1, mute mask %2").arg(length).arg(mask)));
                     } else if (length == 1 || position != 4) {
                         QCOMPARE(peakLevel(audio.samples), 0);
                     }

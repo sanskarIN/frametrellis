@@ -833,6 +833,56 @@ private slots:
                  qPrintable(QStringLiteral("%1 %2 %3").arg(start).arg(middle).arg(end)));
     }
 
+    void shortFadesKeepDistinctVideoAndAudioEndpoints_data()
+    {
+        QTest::addColumn<int>("fadeIn");
+        QTest::addColumn<int>("fadeOut");
+        QTest::addColumn<QString>("frames");
+        QTest::newRow("one-frame-fade-in") << 1 << 0 << QStringLiteral("0");
+        QTest::newRow("one-frame-fade-out") << 0 << 1 << QStringLiteral("0");
+        QTest::newRow("two-frame-opposing-fades") << 1 << 1 << QStringLiteral("00");
+        QTest::newRow("ramps-meet-before-endpoint") << 2 << 1 << QStringLiteral("010");
+        QTest::newRow("whole-clip-fade-in") << 4 << 0 << QStringLiteral("0..1");
+        QTest::newRow("whole-clip-fade-out") << 0 << 4 << QStringLiteral("1..0");
+    }
+
+    void shortFadesKeepDistinctVideoAndAudioEndpoints()
+    {
+        QFETCH(int, fadeIn);
+        QFETCH(int, fadeOut);
+        QFETCH(QString, frames);
+        const auto& caps = engine::MltRuntime::capabilities();
+        if (!caps.brightnessFilter || !caps.volumeFilter) {
+            QSKIP("Both brightness and volume filters are needed for this regression");
+        }
+        QList<Id> ids;
+        Project p = projectWith({m_media.red}, &ids);
+        QCOMPARE(ids.size(), 1);
+        Clip clip = clipOf(ids[0], 0, 10, frames.size());
+        clip.properties.fadeIn = fadeIn;
+        clip.properties.fadeOut = fadeOut;
+        QVERIFY(p.timeline().insertClip(p.timeline().tracks()[0].id, clip, p.sourceLookup()));
+        QCOMPARE(p.timeline().duration(), FrameCount{frames.size()});
+
+        for (qsizetype i = 0; i < frames.size(); ++i) {
+            if (frames[i] == QLatin1Char('.')) {
+                continue;
+            }
+            const QImage image = renderAt(p, i);
+            QVERIFY(!image.isNull());
+            const QColor color = averageColor(image);
+            const int peak = audioPeakAt(p, i);
+            QVERIFY(peak >= 0);
+            if (frames[i] == QLatin1Char('0')) {
+                QVERIFY2(isCloseTo(color, Qt::black, 26), qPrintable(color.name()));
+                QVERIFY2(peak < 50, qPrintable(QString::number(peak)));
+            } else {
+                QVERIFY2(isCloseTo(color, Qt::red, 26), qPrintable(color.name()));
+                QVERIFY2(peak > 1000, qPrintable(QString::number(peak)));
+            }
+        }
+    }
+
     void pictureAdjustments()
     {
         if (!engine::MltRuntime::capabilities().eqFilter) {
@@ -919,6 +969,65 @@ private slots:
         QVERIFY(audioPeakAt(p, 10) < 50);
         // Audio-only tracks never contribute picture.
         QVERIFY(isCloseTo(averageColor(renderAt(p, 10)), Qt::white));
+    }
+
+    void overlappingSingleFrameAudioSurvivesSeekGainAndTrackMute()
+    {
+        if (!engine::MltRuntime::capabilities().volumeFilter) {
+            QSKIP("The half-gain comparison requires the MLT volume filter.");
+        }
+        QList<Id> ids;
+        const Project base = projectWith({m_media.tone}, &ids);
+        QCOMPARE(ids.size(), qsizetype{1});
+        QVERIFY(base.timeline().tracks().size() >= 4);
+        const auto first = base.timeline().tracks()[2].id;
+        const auto second = base.timeline().tracks()[3].id;
+
+        for (int mask = 0; mask < 4; ++mask) {
+            decltype(engine::AudioBlock{}.samples) reference;
+            for (const FrameCount length : {2, 1}) {
+                Project project = base;
+                Clip left = clipOf(ids[0], 3, 12, length);
+                Clip right = clipOf(ids[0], 3, 21, length);
+                right.properties.gain = 0.5;
+                Clip tail = clipOf(ids[0], 8, 0, 2);
+                tail.properties.muted = true;
+                QVERIFY(project.timeline().insertClip(first, left, project.sourceLookup()));
+                QVERIFY(project.timeline().insertClip(second, right, project.sourceLookup()));
+                QVERIFY(project.timeline().insertClip(first, tail, project.sourceLookup()));
+                QVERIFY(project.timeline().setTrackMuted(first, (mask & 1) != 0));
+                QVERIFY(project.timeline().setTrackMuted(second, (mask & 2) != 0));
+
+                auto profile = engine::createProfile(160, 90, project.settings().frameRate);
+                engine::TimelineGraphBuilder builder(*profile);
+                auto graph = builder.build(project);
+                QVERIFY(graph);
+                QCOMPARE(graph->duration, FrameCount{10});
+                for (const int position : {3, 4, 3, 0, 6, 3}) {
+                    graph->tractor->seek(position);
+                    std::unique_ptr<Mlt::Frame> frame(graph->tractor->get_frame());
+                    QVERIFY(frame);
+                    const auto audio = engine::frameToAudio(*frame, 25.0, 48000, 2, position);
+                    QCOMPARE(audio.samples.size(), std::size_t{3840});
+                    if (position == 3) {
+                        if (length == 2 && reference.empty()) {
+                            reference = audio.samples;
+                            if (mask == 3) {
+                                QCOMPARE(peakLevel(reference), 0);
+                            } else {
+                                QVERIFY(peakLevel(reference) > 1000);
+                            }
+                        }
+                        QVERIFY2(
+                            audio.samples == reference,
+                            qPrintable(
+                                QStringLiteral("duration %1, mute mask %2").arg(length).arg(mask)));
+                    } else if (length == 1 || position != 4) {
+                        QCOMPARE(peakLevel(audio.samples), 0);
+                    }
+                }
+            }
+        }
     }
 
     void oneFrameAudioClipsStayAudible_data()

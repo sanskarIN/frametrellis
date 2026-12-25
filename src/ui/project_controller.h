@@ -2,10 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Sanskar and FrameTrellis contributors
 #pragma once
 
+#include "core/ids.h"
 #include "editing/project_document.h"
 
+#include <QByteArray>
 #include <QObject>
 #include <QQmlEngine>
+#include <QSet>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -98,7 +101,7 @@ public:
     Q_INVOKABLE void discardAutosave();
     /// Writes an autosave now if there are unsaved changes (also run by a timer).
     Q_INVOKABLE void autosave();
-    /// Removes the autosave of the current document (on clean exit).
+    /// Retires only the autosave this controller fully published (on clean exit).
     void removeOwnAutosave();
 
     static QString localPath(const QString& pathOrUrl);
@@ -117,17 +120,34 @@ signals:
     void statusMessage(const QString& message);
 
 private:
-    void adopt(std::unique_ptr<ProjectDocument> document, bool preserveMatchingAutosave = false);
+    void adopt(std::unique_ptr<ProjectDocument> document, bool preserveMatchingAutosave = false,
+               const QString& activeRecoveryAutosave = {});
     [[nodiscard]] bool writeAutosave(const QString& originalPath = {});
     void addRecent(const QString& path);
     void loadRecent();
     void scanAutosaves();
+    [[nodiscard]] QString canonicalAutosavePath() const;
     [[nodiscard]] QString autosavePath() const;
+    void retireSessionAutosave();
     void reportError(const QString& title, const Error& error);
 
     std::unique_ptr<ProjectDocument> m_document;
     QStringList m_recent;
     QVariantMap m_recovery;
+    // Failed candidates stay on disk and are skipped only for this launch.
+    QSet<QString> m_skippedAutosaves;
+    const Id m_recoverySessionId = createId();
+    QString m_activeRecoveryAutosave;
+
+    struct AutosaveReceipt
+    {
+        QString path;
+        QByteArray projectDigest;
+        QByteArray metadata;
+    };
+    [[nodiscard]] static bool ownsAutosave(const QString& path, const AutosaveReceipt& receipt);
+    AutosaveReceipt m_autosaveReceipt;
+    bool m_reportedAutosaveCollision = false;
     QTimer m_autosaveTimer;
 };
 

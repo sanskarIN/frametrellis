@@ -167,7 +167,7 @@ def verify(directory: Path, version: str) -> list[str]:
         raise ValueError("SPDX document does not describe this FrameTrellis version")
 
     sources = directory / f"FrameTrellis-{version}-windows-x64-third-party-sources.tar"
-    files_in_tar: set[str] = set()
+    files_in_tar: dict[str, tarfile.TarInfo] = {}
     normalized_tar_names: set[str] = set()
     with tarfile.open(sources, mode="r:") as archive:
         for item in archive:
@@ -181,11 +181,51 @@ def verify(directory: Path, version: str) -> list[str]:
             if normalized in normalized_tar_names:
                 raise ValueError(f"Duplicate corresponding-source TAR member: {item.name}")
             normalized_tar_names.add(normalized)
-            files_in_tar.add(item.name)
-    if not any(name.endswith("-sources.json") for name in files_in_tar):
-        raise ValueError("Corresponding-source TAR missing package inventory")
-    if not any(name.endswith(".src.tar.zst") for name in files_in_tar):
-        raise ValueError("Corresponding-source TAR missing source packages")
+            if item.isfile():
+                files_in_tar[item.name] = item
+        suffix = "-sources.json"
+        inventory_paths = [name for name in files_in_tar
+                           if PurePosixPath(name).name.casefold().endswith(suffix)]
+        inventory_name = f"FrameTrellis-{version}-windows-x64{suffix}"
+        if (len(inventory_paths) != 1 or
+                PurePosixPath(inventory_paths[0]).name != inventory_name):
+            raise ValueError("Corresponding-source TAR must contain exactly one matching inventory")
+        inventory_path = inventory_paths[0]
+        member = files_in_tar[inventory_path]
+        if not 0 < member.size <= (1 << 20):
+            raise ValueError("Invalid source inventory size")
+        stream = archive.extractfile(member)
+        if stream is None:
+            raise ValueError("Unreadable source inventory")
+        with stream:
+            try:
+                inventory = json.loads(stream.read())
+            except (UnicodeError, ValueError) as exc:
+                raise ValueError("Invalid source inventory JSON") from exc
+        if not isinstance(inventory, dict) or inventory.get("version") != version:
+            raise ValueError("Wrong source inventory version")
+        listed = inventory.get("archives")
+        if not isinstance(listed, list) or not listed:
+            raise ValueError("Source inventory must list source packages")
+        expected = set()
+        normalized = set()
+        parent = PurePosixPath(inventory_path).parent
+        for name in listed:
+            if (not isinstance(name, str) or not safe_archive_name(name) or "/" in name
+                    or not name.endswith(".src.tar.zst")):
+                raise ValueError("Invalid source inventory archive name")
+            key = normalized_archive_name(name)
+            if key in normalized:
+                raise ValueError("Duplicate source inventory archive name")
+            normalized.add(key)
+            expected.add((parent / name).as_posix())
+        actual = set(files_in_tar) - {inventory_path}
+        if actual != expected:
+            raise ValueError(f"Source inventory membership mismatch: "
+                             f"missing={sorted(expected - actual)}, "
+                             f"extra={sorted(actual - expected)}")
+        if any(files_in_tar[name].size <= 0 for name in expected):
+            raise ValueError("Corresponding-source TAR contains an empty source package")
     return sorted(payloads)
 
 

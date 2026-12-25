@@ -10,8 +10,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
+#include <QUuid>
 #include <mlt++/Mlt.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace ft::engine {
@@ -20,6 +22,46 @@ namespace {
 
 constexpr double kSilenceDb = -90.0;
 
+constexpr const char* kWitnessKey = "ft.audioWitnessKey";
+
+mlt_frame witnessCutAudio(mlt_filter filter, mlt_frame frame)
+{
+    const char* key = mlt_properties_get(MLT_FILTER_PROPERTIES(filter), kWitnessKey);
+    mlt_properties props = MLT_FRAME_PROPERTIES(frame);
+    if (key) {
+        mlt_properties_set_int(props, key, mlt_properties_get_int(props, "test_audio") ? 0 : 1);
+    }
+    return frame;
+}
+
+mlt_frame recoverPlaylistAudio(mlt_filter filter, mlt_frame frame)
+{
+    const char* key = mlt_properties_get(MLT_FILTER_PROPERTIES(filter), kWitnessKey);
+    mlt_properties props = MLT_FRAME_PROPERTIES(frame);
+    if (key && mlt_properties_get_int(props, key) == 1) {
+        mlt_properties_set_int(props, key, 0);
+        if (mlt_properties_get_int(props, "test_audio") == 1) {
+            mlt_properties_set_int(props, "test_audio", 0);
+        }
+    }
+    return frame;
+}
+
+bool attachAudioWitness(Mlt::Service& service, const QByteArray& key,
+                        mlt_frame (*process)(mlt_filter, mlt_frame))
+{
+    mlt_filter filter = mlt_filter_new();
+    if (!filter) {
+        return false;
+    }
+    filter->process = process;
+    const bool attached =
+        mlt_properties_set(MLT_FILTER_PROPERTIES(filter), kWitnessKey, key.constData()) == 0 &&
+        mlt_service_attach(service.get_service(), filter) == 0;
+    mlt_filter_close(filter); // Service retains its own reference on successful attach.
+    return attached;
+}
+
 QString keyframes(std::initializer_list<std::pair<FrameCount, double>> points)
 {
     QStringList parts;
@@ -27,6 +69,43 @@ QString keyframes(std::initializer_list<std::pair<FrameCount, double>> points)
         parts << QStringLiteral("%1=%2").arg(frame).arg(value, 0, 'g', 6);
     }
     return parts.join(QLatin1Char(';'));
+}
+
+/// One frame-domain envelope for video alpha and audio dB. The offset
+/// preserves the visible clip start when an incoming transition adds handles.
+QString clipFadeAnimation(const Clip& clip, FrameCount offset, double full, double floorLevel)
+{
+    const bool fadesIn = clip.properties.fadeIn > 0;
+    const bool fadesOut = clip.properties.fadeOut > 0;
+    if (!fadesIn && !fadesOut) {
+        return QString::number(full, 'g', 6);
+    }
+    // These cuts have no sample that can be at full level without conflicting
+    // with a requested endpoint. Put the whole cut at its fade floor.
+    if (clip.duration == 1 || (clip.duration == 2 && fadesIn && fadesOut)) {
+        return QString::number(floorLevel, 'g', 6);
+    }
+
+    const FrameCount first = offset;
+    const FrameCount last = offset + clip.duration - 1;
+    // Fit full level into the sampled window. If the ramps meet, give
+    // them one shared peak before the last sample instead of a duplicate key.
+    const FrameCount riseEnd =
+        fadesIn ? std::min(first + clip.properties.fadeIn, last - (fadesOut ? 1 : 0)) : first;
+    const FrameCount fallStart =
+        fadesOut ? std::max(riseEnd, last - clip.properties.fadeOut) : last;
+    QStringList points;
+    if (fadesIn) {
+        points << keyframes({{first, floorLevel}});
+    }
+    points << keyframes({{riseEnd, full}});
+    if (fallStart > riseEnd) {
+        points << keyframes({{fallStart, full}});
+    }
+    if (fadesOut) {
+        points << keyframes({{last, floorLevel}});
+    }
+    return points.join(QLatin1Char(';'));
 }
 
 /// Applies the clip's audio gain, mute and fades. @p offset is the number of extra frames the
@@ -52,22 +131,9 @@ void attachAudioFilters(Mlt::Profile& profile, Mlt::Producer& cut, const Clip& c
     } else if (p.fadeIn == 0 && p.fadeOut == 0) {
         volume.set("gain", p.gain);
     } else {
-        const double base = gainToDecibels(p.gain);
-        const FrameCount first = offset;
-        const FrameCount last = offset + clip.duration - 1;
-        QStringList points;
-        if (p.fadeIn > 0) {
-            points << keyframes({{first, kSilenceDb}, {first + p.fadeIn, base}});
-        } else {
-            points << keyframes({{first, base}});
-        }
-        if (p.fadeOut > 0) {
-            points << keyframes({{std::max<FrameCount>(last - p.fadeOut, first + p.fadeIn), base},
-                                 {last, kSilenceDb}});
-        } else {
-            points << keyframes({{last, base}});
-        }
-        volume.set("level", points.join(QLatin1Char(';')).toUtf8().constData());
+        const QString envelope =
+            clipFadeAnimation(clip, offset, gainToDecibels(p.gain), kSilenceDb);
+        volume.set("level", envelope.toUtf8().constData());
     }
     cut.attach(volume);
 }
@@ -249,18 +315,8 @@ void attachVideoFilters(Mlt::Profile& profile, Mlt::Producer& cut, const Clip& c
         if (alpha.is_valid()) {
             alpha.set_in_and_out(cut.get_in(), cut.get_out());
             alpha.set("level", 1.0);
-            const FrameCount first = offset;
-            const FrameCount last = offset + clip.duration - 1;
-            const double full = v.opacity;
-            QStringList points;
-            points << (p.fadeIn > 0 ? keyframes({{first, 0.0}, {first + p.fadeIn, full}})
-                                    : keyframes({{first, full}}));
-            points << (p.fadeOut > 0
-                           ? keyframes(
-                                 {{std::max<FrameCount>(last - p.fadeOut, first + p.fadeIn), full},
-                                  {last, 0.0}})
-                           : keyframes({{last, full}}));
-            alpha.set("alpha", points.join(QLatin1Char(';')).toUtf8().constData());
+            const QString envelope = clipFadeAnimation(clip, offset, v.opacity, 0.0);
+            alpha.set("alpha", envelope.toUtf8().constData());
             cut.attach(alpha);
         }
     }
@@ -391,6 +447,8 @@ Result<GraphBuildResult> TimelineGraphBuilder::build(const Project& project,
     for (const Track& track : timeline.tracks()) {
         Mlt::Playlist playlist(m_profile);
         playlist.set("ft.track", track.id.toUtf8().constData());
+        QByteArray audioWitnessKey;
+        bool recoverOneFrameAudio = false;
 
         // Transitions overlap the clips around a cut: the outgoing clip continues after() frames
         // past its end and the incoming clip starts before() frames early. The extended clips are
@@ -476,6 +534,21 @@ Result<GraphBuildResult> TimelineGraphBuilder::build(const Project& project,
                         return transform.error();
                     }
                 }
+                // Nested transition playlists and video/image producers have not been
+                // qualified for this compatibility shim.
+                if (track.kind == TrackKind::Audio && track.transitions.empty() &&
+                    asset->info.kind == MediaKind::Audio && length == 1) {
+                    if (audioWitnessKey.isEmpty()) {
+                        audioWitnessKey =
+                            QByteArrayLiteral("ft.oneFrameAudio.") +
+                            QUuid::createUuid().toString(QUuid::WithoutBraces).toLatin1();
+                    }
+                    if (!attachAudioWitness(*cut, audioWitnessKey, witnessCutAudio)) {
+                        return makeError(ErrorCode::Engine,
+                                         QStringLiteral("Could not prepare one-frame audio."));
+                    }
+                    recoverOneFrameAudio = true;
+                }
                 if (before > 0 || after > 0) {
                     // Mixing cuts the clip again from its source; wrapping it keeps the clip's
                     // filters (volume, fades, picture) active inside the transition.
@@ -513,6 +586,12 @@ Result<GraphBuildResult> TimelineGraphBuilder::build(const Project& project,
                 crossfade.set("end", 1.0);
                 playlist.mix_add(region, &crossfade);
             }
+        }
+
+        if (recoverOneFrameAudio &&
+            !attachAudioWitness(playlist, audioWitnessKey, recoverPlaylistAudio)) {
+            return makeError(ErrorCode::Engine,
+                             QStringLiteral("Could not prepare one-frame audio playback."));
         }
 
         int hide = 0;

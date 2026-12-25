@@ -179,7 +179,17 @@ not writable, the previous file is untouched and the user sees an error.
 
 While a project has unsaved changes, a copy is written every minute to the application data
 folder (`autosave/<project id>.ftproj` plus a small JSON with the original path). It is removed
-on a successful save and on a normal exit; after a crash, FrameTrellis offers to recover it.
+on a successful save and on a normal exit; after a crash, FrameTrellis offers the newest
+available backup first. If it cannot open that backup, the file and its metadata stay in
+place. The current document does not change and the next backup, if any, can be reviewed
+without restarting. When a renamed backup belongs to the same project as the unreadable
+canonical backup, subsequent autosaves use a separate file so the unreadable backup and
+the recovered source remain available for inspection. If another shutdown happens before
+a manual save, recovering from that separate snapshot keeps the canonical file untouched.
+
+When undo or redo returns to the saved state, an unchanged autosave from the current session
+is retired so intentionally discarded edits are not offered after a later crash. A backup
+or metadata file that no longer matches that session's write is preserved by this cleanup.
 
 ## Versioning policy
 

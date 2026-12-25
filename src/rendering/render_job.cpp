@@ -199,9 +199,8 @@ Status RenderJob::start(const Project& project, const ExportSettings& settings,
     if (settings.customWidth != 0) {
         arguments << QStringLiteral("--width") << QString::number(settings.customWidth);
     }
-    if (settings.protectExistingOutput) {
-        arguments << QStringLiteral("--refuse-existing-output");
-    }
+    arguments << (settings.protectExistingOutput ? QStringLiteral("--refuse-existing-output")
+                                                 : QStringLiteral("--replace-existing-output"));
     if (!settings.includeAudio) {
         arguments << QStringLiteral("--no-audio");
     }

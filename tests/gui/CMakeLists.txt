@@ -13,6 +13,16 @@ set_tests_properties(tst_gui PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;SDL_AUDIODRIVER=dummy;QT_LOGGING_RULES=ft.*.info=false;QT_FORCE_STDERR_LOGGING=1"
     TIMEOUT 300)
 
+# Startup recovery opens its own real modal QML window. Keep its focus and
+# app-wide settings out of the shared-window keyboard and mouse suite.
+ft_add_test(tst_startup_recovery SOURCES tst_startup_recovery.cpp
+    LIBS ft_ui ft_uiplugin LABELS gui)
+target_compile_definitions(tst_startup_recovery PRIVATE FT_RENDER_HELPER="$<TARGET_FILE:frametrellis-render>")
+add_dependencies(tst_startup_recovery frametrellis-render)
+set_tests_properties(tst_startup_recovery PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;SDL_AUDIODRIVER=dummy;QT_LOGGING_RULES=ft.*.info=false;QT_FORCE_STDERR_LOGGING=1"
+    TIMEOUT 60)
+
 ft_add_test(tst_subtitle_controller SOURCES tst_subtitle_controller.cpp
     LIBS ft_ui ft_uiplugin ft_test_fixtures LABELS gui)
 set_tests_properties(tst_subtitle_controller PROPERTIES TIMEOUT 60)

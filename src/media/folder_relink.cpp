@@ -11,6 +11,15 @@
 
 namespace ft::media {
 
+bool folderRelinkProbeStillMatches(const MediaAsset& candidate)
+{
+    const QFileInfo file(candidate.filePath);
+    const MediaInfo& probe = candidate.info;
+    return file.isFile() && !file.isSymLink() && probe.fileSize > 0 &&
+           probe.lastModified.isValid() && file.size() == probe.fileSize &&
+           file.lastModified() == probe.lastModified;
+}
+
 Result<FolderRelinkScan> discoverRelinkCandidates(const QString& directory,
                                                   const std::vector<MediaAsset>& missingAssets)
 {
@@ -61,6 +70,13 @@ Result<FolderRelinkScan> discoverRelinkCandidates(const QString& directory,
         }
 
         const QString& path = matches.front();
+        const QFileInfo before(path);
+        const qint64 bytes = before.size();
+        const QDateTime modified = before.lastModified();
+        if (!before.isFile() || before.isSymLink() || bytes <= 0 || !modified.isValid()) {
+            ++result.changedWhileProbing;
+            continue;
+        }
         const auto info = probeMedia(path);
         if (!info) {
             ++result.probeFailed;
@@ -75,6 +91,11 @@ Result<FolderRelinkScan> discoverRelinkCandidates(const QString& directory,
         updated.filePath = path;
         updated.info = *info;
         updated.status = MediaStatus::Online;
+        if (info->fileSize != bytes || info->lastModified != modified ||
+            !folderRelinkProbeStillMatches(updated)) {
+            ++result.changedWhileProbing;
+            continue;
+        }
         result.candidates.push_back(std::move(updated));
     }
     return result;

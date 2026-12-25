@@ -1030,6 +1030,47 @@ private slots:
         }
     }
 
+    void oneFrameAudioClipsStayAudible_data()
+    {
+        QTest::addColumn<bool>("embedded");
+        QTest::newRow("whole-one-frame-timeline") << false;
+        QTest::newRow("one-frame-clip-between-longer-clips") << true;
+    }
+
+    void oneFrameAudioClipsStayAudible()
+    {
+        QFETCH(bool, embedded);
+        QList<Id> ids;
+        Project p = projectWith({m_media.tone}, &ids);
+        QVERIFY(!ids.isEmpty());
+        const Id trackId = p.timeline().tracks()[2].id;
+        const FrameCount target = embedded ? 2 : 0;
+        if (embedded) {
+            QVERIFY(p.timeline().insertClip(trackId, clipOf(ids[0], 0, 0, 2), p.sourceLookup()));
+            QVERIFY(p.timeline().insertClip(trackId, clipOf(ids[0], 3, 21, 2), p.sourceLookup()));
+        }
+        const Clip oneFrame = clipOf(ids[0], target, 12, 1);
+        QVERIFY(p.timeline().insertClip(trackId, oneFrame, p.sourceLookup()));
+        QCOMPARE(p.timeline().duration(), embedded ? FrameCount{5} : FrameCount{1});
+
+        const int audible = audioPeakAt(p, target);
+        QVERIFY2(audible > 8000, qPrintable(QStringLiteral("Single-frame peak: %1").arg(audible)));
+        if (embedded) {
+            QVERIFY(audioPeakAt(p, 1) > 8000);
+            QVERIFY(audioPeakAt(p, 3) > 8000);
+        }
+        if (engine::MltRuntime::capabilities().volumeFilter) {
+            ClipProperties quiet;
+            quiet.gain = 0.25;
+            QVERIFY(p.timeline().setClipProperties(oneFrame.id, quiet));
+            const int reduced = audioPeakAt(p, target);
+            QVERIFY(reduced > audible / 6 && reduced < audible / 2);
+            QVERIFY(p.timeline().setClipProperties(oneFrame.id, ClipProperties{}));
+        }
+        QVERIFY(p.timeline().setTrackMuted(trackId, true));
+        QVERIFY(audioPeakAt(p, target) < 50);
+    }
+
     void synchronizedVideoAndAudioKeepsOneAudibleSourceInTheEngine()
     {
         if (!engine::MltRuntime::capabilities().volumeFilter) {

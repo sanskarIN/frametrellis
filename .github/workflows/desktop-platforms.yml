@@ -156,10 +156,12 @@ jobs:
         include:
           - os: macos-15
             arch: arm64
+            timeout: 100
           - os: macos-15-intel
             arch: x64
+            timeout: 200
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 100
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@v6
       - name: Install native development dependencies

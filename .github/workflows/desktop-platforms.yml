@@ -164,6 +164,52 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@v6
+      - name: Repair Homebrew gobject-introspection on Intel runners
+        if: matrix.arch == 'x64'
+        run: |
+          set -euo pipefail
+          # Reconcile the conflicting Python links on this ephemeral Intel runner
+          # before gobject-introspection tries to create its private environment.
+          prefix="$(brew --prefix)"
+          python_formula="$(
+            brew info --json=v2 gobject-introspection |
+              /usr/bin/ruby -rjson -e '
+                deps = JSON.parse(STDIN.read).fetch("formulae").fetch(0).fetch("dependencies")
+                matches = deps.grep(/\Apython@\d+\.\d+\z/)
+                abort "Expected exactly one versioned Python dependency" unless matches.size == 1
+                puts matches.first
+              '
+          )"
+          python_bin="$prefix/opt/$python_formula/bin/python${python_formula#python@}"
+          if ! brew list --versions "$python_formula" >/dev/null; then
+            if brew install "$python_formula"; then
+              :
+            else
+              install_status=$?
+              # Brew may build a keg successfully but fail to link it.
+              brew list --versions "$python_formula" >/dev/null || exit "$install_status"
+            fi
+          fi
+          if [[ ! -x "$python_bin" ]] || ! "$python_bin" -Im pip --version; then
+            brew link --overwrite --dry-run "$python_formula"
+            brew link --overwrite "$python_formula"
+            if ! "$python_bin" -Im pip --version; then
+              # Rebuild the Brew-managed pip rather than modifying system Python.
+              brew reinstall "$python_formula"
+            fi
+          fi
+          "$python_bin" -Im pip --version
+
+          # MLT's Homebrew post-install requires a working opt directory.
+          scanner="$prefix/opt/gobject-introspection/bin/g-ir-scanner"
+          if [[ ! -x "$scanner" ]]; then
+            if brew list --versions gobject-introspection >/dev/null; then
+              brew reinstall gobject-introspection
+            else
+              brew install gobject-introspection
+            fi
+          fi
+          "$scanner" --version
       - name: Install native development dependencies
         run: |
           brew install cmake ninja pkg-config qt mlt ffmpeg sdl2

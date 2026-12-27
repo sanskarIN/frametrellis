@@ -262,6 +262,9 @@ public:
     Q_INVOKABLE bool copyPreviousTransformKeyframeToPlayhead();
     /// Bake a visible segment as a frame-based hold by adding one authored point.
     Q_INVOKABLE bool holdTransformSegmentAtPlayhead();
+    /// Bake the visible segment's easing into ordinary editable interior points.
+    /// Modes: 0 Ease In, 1 Ease Out, 2 Ease In-Out.
+    Q_INVOKABLE bool bakeTransformEaseAtPlayhead(int mode);
     Q_INVOKABLE bool removeTransformKeyframeAtPlayhead();
     Q_INVOKABLE bool clearSelectedTransformKeyframes();
     Q_INVOKABLE void previousTransformKeyframe();

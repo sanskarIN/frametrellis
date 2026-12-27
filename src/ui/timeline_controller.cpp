@@ -8,6 +8,7 @@
 #include "engine/mlt_runtime.h"
 #include "project/edl_export.h"
 #include "project/marker_chapters.h"
+#include "timeline/keyframe_ease_plan.h"
 #include "timeline/keyframe_hold_plan.h"
 #include "ui/media_bin_model.h"
 #include "ui/playback_controller.h"
@@ -21,6 +22,7 @@
 #include <iterator>
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace ft::ui {
 
@@ -58,6 +60,31 @@ auto transformHoldPlan(const Clip& clip, FrameCount sourceFrame)
                                         kMaxTransformKeyframes);
     // An already flat segment needs no extra authored keyframe. This also
     // makes a second click on an already baked hold a no-op.
+    if (plan && points[plan->leftIndex].value == points[plan->leftIndex + 1].value) {
+        plan.reset();
+    }
+    return plan;
+}
+
+std::optional<TransformEase> transformEaseMode(int mode)
+{
+    switch (mode) {
+    case 0:
+        return TransformEase::In;
+    case 1:
+        return TransformEase::Out;
+    case 2:
+        return TransformEase::InOut;
+    default:
+        return std::nullopt;
+    }
+}
+
+auto transformEasePlan(const Clip& clip, FrameCount sourceFrame)
+{
+    const auto& points = clip.transformKeyframes;
+    auto plan = planVisibleKeyframeEase(points, clip.sourceIn, clip.sourceOut(), sourceFrame,
+                                        kMaxTransformKeyframes);
     if (plan && points[plan->leftIndex].value == points[plan->leftIndex + 1].value) {
         plan.reset();
     }
@@ -2280,6 +2307,8 @@ QVariantMap TimelineController::transformAutomation() const
         return {{QStringLiteral("available"), false},
                 {QStringLiteral("canCopyPrevious"), false},
                 {QStringLiteral("canHoldSegment"), false},
+                {QStringLiteral("canBakeEaseSegment"), false},
+                {QStringLiteral("bakeEasePointCount"), 0},
                 {QStringLiteral("count"), 0}};
     }
     const Track* track = project().timeline().trackOfClip(clip->id);
@@ -2307,6 +2336,8 @@ QVariantMap TimelineController::transformAutomation() const
     const VideoTransform value = transformKeyframeValue(clip->transformKeyframes, sourceFrame);
     const bool canEdit =
         available && track && !track->locked && clip->contains(frame) && !m_playback->playing();
+    const auto ease = transformEasePlan(*clip, sourceFrame);
+    const bool canBakeEase = canEdit && ease.has_value();
     return {{QStringLiteral("clipId"), clip->id},
             {QStringLiteral("sourceFrame"), static_cast<double>(sourceFrame)},
             {QStringLiteral("available"), available},
@@ -2315,6 +2346,9 @@ QVariantMap TimelineController::transformAutomation() const
              canEdit && previousVisibleKeyframeToCopy(clip->transformKeyframes, *clip, sourceFrame,
                                                       kMaxTransformKeyframes)},
             {QStringLiteral("canHoldSegment"), canEdit && transformHoldPlan(*clip, sourceFrame)},
+            {QStringLiteral("canBakeEaseSegment"), canBakeEase},
+            {QStringLiteral("bakeEasePointCount"),
+             canBakeEase ? static_cast<int>(ease->interiorCount) : 0},
             {QStringLiteral("atKeyframe"), atKeyframe},
             {QStringLiteral("count"), static_cast<int>(clip->transformKeyframes.size())},
             {QStringLiteral("visibleCount"), visibleCount},
@@ -2412,6 +2446,50 @@ bool TimelineController::holdTransformSegmentAtPlayhead()
     return executeIsolatedKeyframeCopy(
         m_project, edits::setTransformKeyframe(clip->id, plan->anchorFrame,
                                                clip->transformKeyframes[plan->leftIndex].value));
+}
+
+bool TimelineController::bakeTransformEaseAtPlayhead(int mode)
+{
+    const auto ease = transformEaseMode(mode);
+    const Clip* clip = singleSelectedClip();
+    if (!ease || !clip ||
+        !transformAutomation().value(QStringLiteral("canBakeEaseSegment")).toBool()) {
+        return false;
+    }
+    const FrameCount sourceFrame = clip->sourceIn + m_playback->positionFrames() - clip->start;
+    const auto plan = transformEasePlan(*clip, sourceFrame);
+    if (!plan) {
+        return false;
+    }
+    const TransformKeyframe& left = clip->transformKeyframes[plan->leftIndex];
+    const TransformKeyframe& right = clip->transformKeyframes[plan->leftIndex + 1];
+    const FrameCount span = right.sourceFrame - left.sourceFrame;
+    std::vector<TransformKeyframe> baked;
+    baked.reserve(static_cast<std::size_t>(plan->interiorCount));
+    for (FrameCount offset = 1; offset < span; ++offset) {
+        const auto fraction =
+            transformEaseFraction(*ease, static_cast<double>(offset) / static_cast<double>(span));
+        if (!fraction) {
+            return false;
+        }
+        const VideoTransform value{
+            std::lerp(left.value.x, right.value.x, *fraction),
+            std::lerp(left.value.y, right.value.y, *fraction),
+            std::lerp(left.value.scale, right.value.scale, *fraction),
+            std::lerp(left.value.rotation, right.value.rotation, *fraction),
+        };
+        if (!validateVideoTransform(value)) {
+            return false;
+        }
+        baked.push_back({left.sourceFrame + offset, value});
+    }
+    // The atomic command authors only interior points. It cannot replace
+    // either endpoint or merge into a later slider gesture.
+    m_project->document()->breakMerge();
+    const bool applied =
+        m_project->execute(edits::insertTransformKeyframes(clip->id, std::move(baked)));
+    m_project->document()->breakMerge();
+    return applied;
 }
 
 bool TimelineController::removeTransformKeyframeAtPlayhead()

@@ -1338,6 +1338,16 @@ std::unique_ptr<EditCommand> setTransformKeyframe(const Id& clipId, FrameCount s
         QStringLiteral("transform-keyframe:%1:%2").arg(clipId).arg(sourceFrame));
 }
 
+std::unique_ptr<EditCommand> insertTransformKeyframes(const Id& clipId,
+                                                      std::vector<TransformKeyframe> keyframes)
+{
+    return command(QStringLiteral("Bake Transform Easing"),
+                   [clipId, keyframes = std::move(keyframes)](Timeline& timeline,
+                                                              const SourceLookup& sources) {
+                       return timeline.insertTransformKeyframes(clipId, keyframes, sources);
+                   });
+}
+
 std::unique_ptr<EditCommand> removeTransformKeyframe(const Id& clipId, FrameCount sourceFrame)
 {
     return command(QStringLiteral("Remove Transform Keyframe"),

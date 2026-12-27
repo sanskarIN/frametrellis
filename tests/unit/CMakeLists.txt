@@ -38,3 +38,8 @@ target_include_directories(tst_keyframe_hold_plan PRIVATE "${PROJECT_SOURCE_DIR}
 target_link_libraries(tst_keyframe_hold_plan PRIVATE ft_compile_options)
 add_test(NAME tst_keyframe_hold_plan COMMAND tst_keyframe_hold_plan)
 set_tests_properties(tst_keyframe_hold_plan PROPERTIES LABELS unit)
+add_executable(tst_keyframe_ease_plan tst_keyframe_ease_plan.cpp)
+target_include_directories(tst_keyframe_ease_plan PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(tst_keyframe_ease_plan PRIVATE ft_compile_options)
+add_test(NAME tst_keyframe_ease_plan COMMAND tst_keyframe_ease_plan)
+set_tests_properties(tst_keyframe_ease_plan PROPERTIES LABELS unit)

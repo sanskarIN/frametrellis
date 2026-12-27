@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Check the previous-keyframe Inspector routes without a Qt/MLT SDK.
+"""Check Inspector copy and optional easing source contracts without a Qt/MLT SDK.
 
 This narrow source guard catches disconnected or crossed routes and mismatched
 copy policy wording. It is not a QML parser, C++ test or runtime validation.
@@ -16,6 +16,11 @@ FILES = (
     "src/ui/timeline_controller.h",
     "src/ui/timeline_controller.cpp",
     "src/ui/qml/panels/InspectorPanel.qml",
+)
+EASING_FILES = (
+    "src/timeline/keyframe_ease_plan.h",
+    "src/editing/timeline_edits.cpp",
+    "src/timeline/timeline.cpp",
 )
 CHANNELS = (
     ("Audio", "audio", "automation", "decibels"),
@@ -138,10 +143,123 @@ def verify(header: str, implementation: str, inspector: str) -> list[str]:
     return errors
 
 
+def verify_easing(
+    header: str, implementation: str, inspector: str, plan_header: str,
+    edit_factory: str, timeline: str,
+) -> list[str]:
+    errors = []
+
+    def check(ok: bool, message: str) -> None:
+        if not ok:
+            errors.append(message)
+
+    try:
+        check(contains(without_comments(header),
+                       "Q_INVOKABLE bool bakeTransformEaseAtPlayhead(int mode);"),
+              "easing: method missing from QML interface")
+        group_start = r"\bColumnLayout(?=\s*\{\s*id:\s*transformEaseControls\b)"
+        controls = blocks(inspector, group_start)
+        check(len(controls) == 1, "easing: missing or duplicate Inspector control group")
+        if len(controls) == 1:
+            control = controls[0]
+            button = unique(control, r"\bFtButton")
+            picker = unique(control, r"\bComboBox")
+            for text in (
+                "readonly property bool canBake: panel.transformAutomation.canBakeEaseSegment",
+                "readonly property int pointCount: panel.transformAutomation.bakeEasePointCount",
+            ):
+                check(contains(control, text), f"easing: wrong Inspector data binding: {text}")
+            options = 'model: [qsTr("Ease In"), qsTr("Ease Out"), qsTr("Ease In-Out")]'
+            check(contains(picker, "id: transformEasePicker") and contains(picker, options),
+                  "easing: picker order does not match mode values")
+            route = "bakeTransformEaseAtPlayhead(transformEasePicker.currentIndex)"
+            check(contains(button, 'objectName: "bakeTransformEase"')
+                  and contains(button, "enabled: transformEaseControls.canBake")
+                  and contains(button, "onClicked: panel.app.timeline." + route),
+                  "easing: wrong Inspector click destination or enablement")
+        getter = unique(implementation, r"\bTimelineController::transformAutomation\(\)\s*const")
+        check(contains(getter, "const auto ease = transformEasePlan(*clip, sourceFrame);")
+              and contains(getter, "const bool canBakeEase = canEdit && ease.has_value();")
+              and contains(getter, '{QStringLiteral("canBakeEaseSegment"), canBakeEase}')
+              and contains(getter, '{QStringLiteral("bakeEasePointCount"), '
+                           "canBakeEase ? static_cast<int>(ease->interiorCount) : 0}"),
+              "easing: availability and visible count must share the guarded plan")
+        mode = unique(implementation, r"\btransformEaseMode\(int\s+mode\)")
+        for value, name in enumerate(("In", "Out", "InOut")):
+            check(contains(mode, f"case {value}: return TransformEase::{name};"),
+                  f"easing: incorrect mapping for option {value}")
+        check(contains(mode, "default: return std::nullopt;"), "easing: unknown mode must fail")
+        plan = unique(plan_header, r"\bplanVisibleKeyframeEase\([^{};]*\)")
+        for fragment in (
+            "sourceFrame < sourceIn",
+            "sourceFrame >= sourceOut",
+            "right->sourceFrame >= sourceOut",
+            "left->sourceFrame < sourceIn",
+            "count > static_cast<Frame>(kMaxTransformEaseInteriorPoints)",
+            "interiorCount > capacity - points.size()",
+        ):
+            check(contains(plan, fragment),
+                  f"easing: plan upper/lower/cap guard missing: {fragment}")
+        check(contains(plan, "std::upper_bound(")
+              and contains(plan, "const auto left = std::prev(right);"),
+              "easing: planner must select the consecutive pair around the playhead")
+        bake_signature = r"\bTimelineController::bakeTransformEaseAtPlayhead\(int\s+mode\)"
+        method = unique(implementation, bake_signature)
+        check(contains(method, "left = clip->transformKeyframes[plan->leftIndex];")
+              and contains(method, "right = clip->transformKeyframes[plan->leftIndex + 1];"),
+              "easing: sampling across a different or skipped keyframe segment")
+        for fragment in (
+            'transformAutomation().value(QStringLiteral("canBakeEaseSegment")).toBool()',
+            "const auto plan = transformEasePlan(*clip, sourceFrame);",
+            "for (FrameCount offset = 1; offset < span; ++offset)",
+            "baked.push_back({left.sourceFrame + offset, value});",
+            "edits::insertTransformKeyframes(clip->id, std::move(baked))",
+        ):
+            check(contains(method, fragment),
+                  f"easing: interior bake or edit guard missing: {fragment}")
+        check(all(contains(method, f"std::lerp(left.value.{part}, right.value.{part}, *fraction)")
+                  for part in ("x", "y", "scale", "rotation")),
+              "easing: all four values must use their own source channels")
+        publishes = list(re.finditer(r"\bm_project\s*->\s*execute\s*\(", method))
+        breaks = list(re.finditer(r"\bbreakMerge\s*\(", method))
+        loop = unique(method, r"\bfor\s*\(FrameCount\s+offset\s*=\s*1;[^()]*\)")
+        check(len(publishes) == 1 and len(breaks) == 2
+              and breaks[0].start() < publishes[0].start() < breaks[1].start()
+              and not re.search(r"\b(?:execute|breakMerge)\s*\(", loop)
+              and contains(method, "return applied;"),
+              "easing: one atomic undo entry is required; no execution inside the sample loop")
+        factory = unique(edit_factory, r"\binsertTransformKeyframes\([^{};]*\)")
+        typed_factory_call = "return timeline.insertTransformKeyframes(clipId, keyframes, sources);"
+        check(contains(factory, "return command(")
+              and contains(factory, typed_factory_call)
+              and len(re.findall(r"\bcommand\s*\(", factory)) == 1,
+              "easing: expected one wrapped timeline command")
+        model = unique(timeline, r"\bTimeline::insertTransformKeyframes\([^{};]*\)")
+        dense = re.sub(r"\s+", "", model)
+        required_before_write = (
+            "keyframes.size()>maxKeys-existing.size()",
+            "validateTransformKeyframes(keyframes,kMaxTimelineFrames)",
+            "keyframes.front().sourceFrame<clip.sourceIn",
+            "keyframes.back().sourceFrame>=clip.sourceOut()",
+            "std::merge(",
+            "std::adjacent_find(",
+            "ErrorCode::Conflict",
+        )
+        write = "clip.transformKeyframes=std::move(merged);"
+        check(dense.count(write) == 1 and all(
+            0 <= dense.find(fragment) < dense.find(write) for fragment in required_before_write),
+            "easing: timeline atomic write must follow cap/trim/merge/collision checks")
+    except ValueError as error:
+        errors.append(str(error))
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true",
-                        help="also verify three in-memory fault controls")
+                        help="also verify applicable in-memory fault controls")
+    parser.add_argument("--require-easing", action="store_true",
+                        help="refuse when the easing feature source is absent")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     try:
@@ -150,6 +268,15 @@ def main() -> int:
         print(f"animation contract: {error}", file=sys.stderr)
         return 1
     errors = verify(*source)
+    active = args.require_easing or any("bakeTransformEaseAtPlayhead" in text for text in source)
+    easing_source: tuple[str, str, str] | None = None
+    if active:
+        try:
+            easing_source = tuple((root / name).read_text(encoding="utf-8-sig")
+                                  for name in EASING_FILES)
+            errors.extend(verify_easing(*source, *easing_source))
+        except (OSError, UnicodeError) as error:
+            errors.append(f"easing source not available: {error}")
     if args.self_test and not errors:
         header, implementation, inspector = source
         mutations = (
@@ -168,12 +295,42 @@ def main() -> int:
         for changed, expected in mutations:
             if changed == source or not any(expected in error for error in verify(*changed)):
                 errors.append(f"negative control did not detect: {expected}")
+        if easing_source is not None:
+            plan, factory, timeline = easing_source
+            bake_route = "onClicked: panel.app.timeline.bakeTransformEaseAtPlayhead"
+            wrong_route = "onClicked: panel.app.timeline.copyPreviousTransformKeyframeToPlayhead"
+            triple = (
+                ((header, implementation, inspector.replace(
+                    bake_route, wrong_route,
+                    1), plan, factory, timeline), "wrong Inspector click destination"),
+                ((header, implementation.replace(
+                    "right = clip->transformKeyframes[plan->leftIndex + 1];",
+                    "right = clip->transformKeyframes[plan->leftIndex + 2];", 1),
+                    inspector, plan, factory, timeline), "skipped keyframe segment"),
+                ((header, implementation, inspector, plan.replace(
+                    "right->sourceFrame >= sourceOut", "right->sourceFrame > sourceOut", 1),
+                    factory, timeline), "plan upper/lower/cap guard"),
+                ((header, implementation.replace(
+                    "baked.push_back({left.sourceFrame + offset, value});",
+                    "baked.push_back({left.sourceFrame + offset, value});\n"
+                    "m_project->execute(edits::setTransformKeyframe("
+                    "clip->id, sourceFrame, value));",
+                    1), inspector, plan, factory, timeline), "one atomic undo entry"),
+            )
+            for changed, expected in triple:
+                if changed == (*source, *easing_source) or not any(
+                    expected in error for error in verify_easing(*changed)
+                ):
+                    errors.append(f"easing negative control did not detect: {expected}")
     if errors:
         for error in errors:
             print(f"animation contract: {error}", file=sys.stderr)
         return 1
-    print("PASS: three Inspector copy routes; typed edit checks and source-level undo boundaries."
-          + (" Three in-memory fault controls rejected." if args.self_test else ""))
+    print("PASS: three Inspector copy routes; typed edit checks and source-level undo boundaries.")
+    if active:
+        print("PASS: easing Inspector route, bounded segment and one atomic multi-point edit.")
+    if args.self_test:
+        print(f"PASS: {7 if active else 3} in-memory fault controls rejected.")
     return 0
 
 

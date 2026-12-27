@@ -3604,10 +3604,21 @@ private slots:
         QCOMPARE(m_app->timeline()->transformAutomation().value(QStringLiteral("count")).toInt(),
                  1);
         m_app->project()->undo();
-        QVERIFY(click(QStringLiteral("clearTransformKeyframes")));
-        QCOMPARE(m_app->timeline()->transformAutomation().value(QStringLiteral("count")).toInt(),
-                 0);
+        const Timeline beforeClear = m_app->project()->project().timeline();
+        QCOMPARE(beforeClear, beforeReset);
+        clickInspectorAutomationButton(QStringLiteral("clearTransformKeyframes"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE(
+            m_app->timeline()->transformAutomation().value(QStringLiteral("count")).toInt(), 0);
+        const Clip* cleared = m_app->project()->project().timeline().clip(original.id);
+        QVERIFY(cleared);
+        QVERIFY(cleared->transformKeyframes.empty());
+        QCOMPARE(cleared->audioKeyframes, beforeClear.clip(original.id)->audioKeyframes);
+        QCOMPARE(cleared->opacityKeyframes, beforeClear.clip(original.id)->opacityKeyframes);
         m_app->project()->undo();
+        QCOMPARE(m_app->project()->project().timeline(), beforeClear);
         QQuickItem* badge =
             findItem(clipItem(original.id), QStringLiteral("transformBadge:") + original.id);
         QVERIFY(badge && badge->isVisible());
@@ -4099,10 +4110,14 @@ private slots:
             QVERIFY(!automation.value(QStringLiteral("atKeyframe")).toBool());
             QVERIFY(!automation.value(QStringLiteral("canCopyPrevious")).toBool());
         }
-        QVERIFY(!timeline->transformAutomation().value(QStringLiteral("canHoldSegment")).toBool());
+        const auto transform = timeline->transformAutomation();
+        QVERIFY(!transform.value(QStringLiteral("canHoldSegment")).toBool());
+        QVERIFY(!transform.value(QStringLiteral("canBakeEaseSegment")).toBool());
+        QCOMPARE(transform.value(QStringLiteral("bakeEasePointCount")).toInt(), 0);
         const Timeline full = project->project().timeline();
         const QString undo = project->undoText();
         QVERIFY(!timeline->holdTransformSegmentAtPlayhead()); // Otherwise eligible two-frame gap.
+        QVERIFY(!timeline->bakeTransformEaseAtPlayhead(0));
         QVERIFY(!timeline->copyPreviousAudioKeyframeToPlayhead());
         QVERIFY(!timeline->copyPreviousOpacityKeyframeToPlayhead());
         QVERIFY(!timeline->copyPreviousTransformKeyframeToPlayhead());
@@ -4227,6 +4242,169 @@ private slots:
         QCOMPARE(project->project().timeline(), baked);
         timeline->clearSelection();
         verifyRefused();
+    }
+
+    void transformEasingBakesEveryInteriorFrameFromTheInspector()
+    {
+        auto* timeline = m_app->timeline();
+        auto* project = m_app->project();
+        auto* playback = m_app->playback();
+        playback->pause();
+        const Timeline initial = project->project().timeline();
+        const Clip original = track(0).clips.front();
+        const Id trackId = track(0).id;
+        QVERIFY(original.duration > 40);
+        QVERIFY(original.transformKeyframes.empty());
+        const auto restore = qScopeGuard([&] {
+            playback->pause();
+            for (int i = 0; i < 24 && project->project().timeline() != initial; ++i) {
+                project->undo();
+            }
+            timeline->clearSelection();
+        });
+        timeline->select(original.id, false);
+        const auto seek = [&](FrameCount offset) {
+            playback->seek(static_cast<double>(original.start + offset));
+        };
+        const auto setTransform = [&](FrameCount offset, const VideoTransform& value) {
+            seek(offset);
+            QVERIFY(
+                timeline->setTransformAtPlayhead(value.x, value.y, value.scale, value.rotation));
+            timeline->endEdit();
+        };
+        const auto verifyIneligible = [&] {
+            const Timeline snapshot = project->project().timeline();
+            const QString undo = project->undoText();
+            const auto status = timeline->transformAutomation();
+            QVERIFY(!status.value(QStringLiteral("canBakeEaseSegment")).toBool());
+            QCOMPARE(status.value(QStringLiteral("bakeEasePointCount")).toInt(), 0);
+            QVERIFY(!timeline->bakeTransformEaseAtPlayhead(0));
+            QCOMPARE(project->project().timeline(), snapshot);
+            QCOMPARE(project->undoText(), undo);
+        };
+
+        const VideoTransform hidden{0.0, 0.0, 1.0, 10.0};
+        const VideoTransform left{-0.5, 0.25, 0.5, -720.0};
+        const VideoTransform right{0.75, -0.5, 2.5, 1080.0};
+        setTransform(5, hidden);
+        setTransform(30, right);
+        seek(8);
+        QVERIFY(timeline->trimSelectionToPlayhead(false));
+        seek(20);
+        verifyIneligible(); // The only previous point is outside the trim.
+
+        setTransform(10, left);
+        seek(12);
+        QVERIFY(timeline->setAudioKeyframeAtPlayhead(-9.0));
+        QVERIFY(timeline->setOpacityKeyframeAtPlayhead(0.5));
+        timeline->endEdit();
+        const Timeline originalCurve = project->project().timeline();
+        seek(25);
+        QVERIFY(timeline->trimSelectionToPlayhead(true));
+        seek(20);
+        verifyIneligible(); // The destination endpoint is also required to be visible.
+        project->undo();
+        QCOMPARE(project->project().timeline(), originalCurve);
+        setTransform(30, left);
+        seek(20);
+        verifyIneligible(); // An existing flat segment does not gain meaningless keys.
+        project->undo();
+        QCOMPARE(project->project().timeline(), originalCurve);
+        QVERIFY(timeline->setTrackFlag(trackId, QStringLiteral("locked"), true));
+        verifyIneligible();
+        project->undo();
+        QCOMPARE(project->project().timeline(), originalCurve);
+        playback->play();
+        QTRY_VERIFY(playback->playing());
+        verifyIneligible();
+        playback->pause();
+        QTRY_VERIFY(!playback->playing());
+        seek(20);
+
+        const QString undoBefore = project->undoText();
+        QVERIFY(!timeline->bakeTransformEaseAtPlayhead(-1));
+        QVERIFY(!timeline->bakeTransformEaseAtPlayhead(3));
+        QCOMPARE(project->project().timeline(), originalCurve);
+        QCOMPARE(project->undoText(), undoBefore);
+        const Clip* baseline = originalCurve.clip(original.id);
+        QCOMPARE(baseline->transformKeyframes.size(), size_t{3});
+        const auto source = [&](FrameCount offset) { return original.sourceIn + offset; };
+        const auto interpolate = [](double start, double end, double t) {
+            return start + (end - start) * t;
+        };
+        constexpr double tolerance = 0.000000001;
+
+        for (int mode = 0; mode < 3; ++mode) {
+            const auto available = timeline->transformAutomation();
+            QVERIFY(available.value(QStringLiteral("canBakeEaseSegment")).toBool());
+            QCOMPARE(available.value(QStringLiteral("bakeEasePointCount")).toInt(), 19);
+            QQuickItem* chooser =
+                findItem(m_window->contentItem(), QStringLiteral("transformEaseMode"));
+            QQuickItem* status =
+                findItem(m_window->contentItem(), QStringLiteral("transformEaseStatus"));
+            QVERIFY2(chooser, "Missing Inspector easing selector");
+            QVERIFY2(status, "Missing Inspector easing point-count status");
+            QTRY_VERIFY2(chooser->isVisible() && chooser->isEnabled(),
+                         "Eligible transform segment must show an enabled easing selector");
+            QTRY_VERIFY2(status->isVisible() &&
+                             status->property("text").toString().contains(QStringLiteral("19")),
+                         "Inspector must display the exact editable point count");
+            QCOMPARE(chooser->property("count").toInt(), 3);
+            QVERIFY(chooser->setProperty("currentIndex", mode));
+            QTRY_COMPARE(chooser->property("currentIndex").toInt(), mode);
+            QVERIFY2(!chooser->property("currentText").toString().trimmed().isEmpty(),
+                     "The selected easing mode must have a readable label");
+            clickInspectorAutomationButton(QStringLiteral("bakeTransformEase"));
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+
+            const Timeline baked = project->project().timeline();
+            const Clip* clip = baked.clip(original.id);
+            const auto& points = clip->transformKeyframes;
+            QCOMPARE(points.size(), size_t{22});
+            QCOMPARE(points[0], baseline->transformKeyframes[0]);
+            QCOMPARE(points[1], baseline->transformKeyframes[1]);
+            QCOMPARE(points.back(), baseline->transformKeyframes.back());
+            QCOMPARE(clip->audioKeyframes, baseline->audioKeyframes);
+            QCOMPARE(clip->opacityKeyframes, baseline->opacityKeyframes);
+            QCOMPARE(playback->positionFrames(), original.start + FrameCount{20});
+            QCOMPARE(project->undoText(), QStringLiteral("Bake Transform Easing"));
+            for (FrameCount i = 1; i < 20; ++i) {
+                const double t = static_cast<double>(i) / 20.0;
+                const double fraction = mode == 0   ? t * t
+                                        : mode == 1 ? 1.0 - (1.0 - t) * (1.0 - t)
+                                                    : 3.0 * t * t - 2.0 * t * t * t;
+                const auto& point = points[static_cast<size_t>(i + 1)];
+                QCOMPARE(point.sourceFrame, source(10 + i));
+                QVERIFY(std::abs(point.value.x - interpolate(left.x, right.x, fraction)) <
+                        tolerance);
+                QVERIFY(std::abs(point.value.y - interpolate(left.y, right.y, fraction)) <
+                        tolerance);
+                QVERIFY(std::abs(point.value.scale -
+                                 interpolate(left.scale, right.scale, fraction)) < tolerance);
+                QVERIFY(std::abs(point.value.rotation -
+                                 interpolate(left.rotation, right.rotation, fraction)) < tolerance);
+            }
+            verifyIneligible(); // There is no interior frame between the new adjacent keys.
+            QTRY_VERIFY2(!chooser->isEnabled(),
+                         "An already baked segment must disable the Inspector easing selector");
+            QVERIFY(timeline->setTransformComponent(QStringLiteral("x"), 0.0));
+            timeline->endEdit();
+            project->undo(); // The later single-frame editor gesture is not part of the bake.
+            QCOMPARE(project->project().timeline(), baked);
+            project->undo();
+            QCOMPARE(project->project().timeline(), originalCurve);
+            project->redo();
+            QCOMPARE(project->project().timeline(), baked);
+            project->undo();
+            QCOMPARE(project->project().timeline(), originalCurve);
+        }
+
+        seek(original.duration);
+        verifyIneligible();
+        timeline->clearSelection();
+        verifyIneligible();
     }
 
     void opacityKeyframesAlsoWorkForStillImages()

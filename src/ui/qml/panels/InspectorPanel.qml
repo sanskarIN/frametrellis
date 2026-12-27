@@ -633,6 +633,69 @@ PanelFrame {
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
                 }
+                ColumnLayout {
+                    id: transformEaseControls
+                    Layout.fillWidth: true
+                    spacing: Theme.spacingS
+
+                    readonly property bool canBake: panel.transformAutomation.canBakeEaseSegment || false
+                    readonly property int pointCount: panel.transformAutomation.bakeEasePointCount || 0
+                    readonly property string actionTip: qsTr("Bake the selected easing into ordinary transform points you can edit.")
+                    readonly property string disabledReason: {
+                        if (panel.clip.locked)
+                            return qsTr("Unlock the track to bake easing.")
+                        if (!(panel.transformAutomation.available || false))
+                            return qsTr("Transform editing is unavailable for this clip.")
+                        if (!(panel.transformAutomation.canEdit || false))
+                            return qsTr("Pause with the playhead inside this clip to bake easing.")
+                        return qsTr("Baking needs two consecutive visible points with room between them.")
+                    }
+
+                    Text {
+                        text: qsTr("Easing style")
+                        color: Theme.textMuted
+                        font.pixelSize: Theme.fontSizeSmall
+                        Layout.fillWidth: true
+                    }
+                    ComboBox {
+                        id: transformEasePicker
+                        objectName: "transformEaseMode"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        enabled: transformEaseControls.canBake
+                        model: [qsTr("Ease In"), qsTr("Ease Out"), qsTr("Ease In-Out")]
+                        Accessible.name: qsTr("Transform easing style")
+                    }
+                    FtButton {
+                        objectName: "bakeTransformEase"
+                        text: qsTr("Bake easing")
+                        Layout.fillWidth: true
+                        enabled: transformEaseControls.canBake
+                        hoverEnabled: true
+                        Accessible.description: transformEaseControls.canBake
+                                                ? transformEaseControls.actionTip
+                                                : transformEaseControls.disabledReason
+                        ToolTip.visible: hovered && enabled
+                        ToolTip.text: transformEaseControls.actionTip
+                        onClicked: panel.app.timeline.bakeTransformEaseAtPlayhead(transformEasePicker.currentIndex)
+                    }
+                    Text {
+                        objectName: "transformEaseStatus"
+                        text: {
+                            if (!transformEaseControls.canBake)
+                                return transformEaseControls.disabledReason
+                            if (transformEaseControls.pointCount === 1)
+                                return qsTr("Adds 1 editable transform point.")
+                            if (transformEaseControls.pointCount > 1)
+                                return qsTr("Adds %1 editable transform points.").arg(transformEaseControls.pointCount)
+                            return transformEaseControls.actionTip
+                        }
+                        color: Theme.textMuted
+                        font.pixelSize: Theme.fontSizeSmall
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                }
                 FtButton {
                     objectName: "clearTransformKeyframes"
                     text: qsTr("Reset all transforms")

@@ -147,6 +147,127 @@ private slots:
         QCOMPARE(f.doc.undoText(), gainEdit);
     }
 
+    void bakeTransformEasingInsertsOneUndoableBatchAndPreservesProjectFormat()
+    {
+        Fixture f;
+        const Id id = QStringLiteral("baked-clip");
+        Clip clip = clipOf(QStringLiteral("m1"), 100, 80, id);
+        clip.sourceIn = 20;
+        QVERIFY(f.doc.execute(edits::addClip(f.v1, clip)));
+        const TransformKeyframe left{22, {0, 0, 1, 0}};
+        const TransformKeyframe right{90, {1, 1, 2, 60}};
+        QVERIFY(f.doc.execute(edits::setTransformKeyframe(id, left.sourceFrame, left.value)));
+        QVERIFY(f.doc.execute(edits::setTransformKeyframe(id, right.sourceFrame, right.value)));
+        QVERIFY(f.doc.execute(edits::setOpacityKeyframe(id, 35, 0.625)));
+        QVERIFY(f.doc.execute(edits::setAudioKeyframe(id, 42, -6)));
+        QVERIFY(f.doc.execute(edits::trimClipStart(id, 106)));
+        const Project before = f.doc.project();
+        QCOMPARE(before.timeline().clip(id)->sourceIn, FrameCount{26});
+
+        const TransformKeyframe first{30, {0.125, 0.25, 1.25, 12}};
+        const TransformKeyframe middle{55, {0.375, 0.5, 1.5, 24}};
+        const TransformKeyframe last{70, {0.875, 0.75, 1.75, 48}};
+        const std::vector<TransformKeyframe> batch{first, middle, last};
+        const std::vector<TransformKeyframe> expected{left, first, middle, last, right};
+        QVERIFY(f.doc.execute(edits::insertTransformKeyframes(id, batch)));
+        const Project after = f.doc.project();
+        const Clip* baked = after.timeline().clip(id);
+        QVERIFY(baked);
+        QCOMPARE(baked->transformKeyframes, expected); // Dormant trimmed endpoint retained.
+        QCOMPARE(baked->opacityKeyframes, before.timeline().clip(id)->opacityKeyframes);
+        QCOMPARE(baked->audioKeyframes, before.timeline().clip(id)->audioKeyframes);
+        QCOMPARE(f.doc.undoText(), QStringLiteral("Bake Transform Easing"));
+        QVERIFY(f.doc.undo());
+        QCOMPARE(f.doc.project(), before);
+        QVERIFY(f.doc.redo());
+        QCOMPARE(f.doc.project(), after);
+
+        // These are still ordinary transform keys. A v5 reader needs no baking metadata.
+        QJsonObject json = project_format::toJson(after);
+        QCOMPARE(json.value(QStringLiteral("version")).toInt(), 5);
+        json.insert(QStringLiteral("version"), 4);
+        QVERIFY(!project_format::fromJson(json));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(QStringLiteral("baked-easing.ftproj"));
+        QVERIFY(f.doc.saveAs(file));
+        const auto reopened = ProjectDocument::load(file);
+        QVERIFY(reopened);
+        QCOMPARE((*reopened)->project().timeline(), after.timeline());
+
+        // A second bake is a separate command even on the same clip.
+        QVERIFY(f.doc.execute(edits::insertTransformKeyframes(id, {{72, {0.9, 0.8, 1.9, 50}}})));
+        QVERIFY(f.doc.undo());
+        QCOMPARE(f.doc.project(), after);
+        QVERIFY(!f.doc.isModified());
+        QVERIFY(f.doc.undo());
+        QCOMPARE(f.doc.project(), before);
+    }
+
+    void bakeTransformEasingRejectsInvalidBatchesAtomically()
+    {
+        Fixture f;
+        const Id id = QStringLiteral("reject-bake");
+        MediaAsset longPicture =
+            videoAsset(QStringLiteral("long-picture"), QStringLiteral("/media/long.mp4"));
+        longPicture.info.durationUs = 120'000'000;
+        QVERIFY(
+            f.doc.execute(std::make_unique<AddMediaCommand>(std::vector<MediaAsset>{longPicture})));
+        Clip clip = clipOf(longPicture.id, 0, 1200, id);
+        for (FrameCount frame = 0; frame < kMaxTransformKeyframes - 1; ++frame) {
+            clip.transformKeyframes.push_back({frame, {}});
+        }
+        QVERIFY(f.doc.execute(edits::addClip(f.v1, clip)));
+
+        const Id audioId = QStringLiteral("incompatible-bake");
+        QVERIFY(f.doc.execute(edits::addClip(f.a1, clipOf(longPicture.id, 0, 1200, audioId))));
+        const Project before = f.doc.project();
+        const SourceLookup sources = before.sourceLookup();
+        Timeline direct = before.timeline();
+        const std::vector<TransformKeyframe> valid{{1005, {0.25, 0.5, 1.5, 5}}};
+        const std::vector<TransformKeyframe> colliding{{500, {0.5, 0, 1, 0}}};
+        const Status overlap = direct.insertTransformKeyframes(id, colliding, sources);
+        QVERIFY(!overlap);
+        QCOMPARE(overlap.error().code, ErrorCode::Conflict);
+        QCOMPARE(direct, before.timeline());
+        QVERIFY(!direct.insertTransformKeyframes(id, {{1005, {}}, {1006, {}}}, sources));
+        QVERIFY(!direct.insertTransformKeyframes(id, {{1200, {}}}, sources));
+        QVERIFY(!direct.insertTransformKeyframes(id, {{1005, {0, 0, 0, 0}}}, sources));
+        QVERIFY(!direct.insertTransformKeyframes(id, {}, sources));
+        QVERIFY(!direct.insertTransformKeyframes(audioId, valid, sources));
+        const SourceLookup audioOnly = [](const Id&) -> std::optional<SourceLimits> {
+            return SourceLimits{FrameCount{1200}, false, true, 2};
+        };
+        QVERIFY(!direct.insertTransformKeyframes(id, valid, audioOnly));
+        QVERIFY(!direct.insertTransformKeyframes(id, valid, {}));
+        QCOMPARE(direct, before.timeline());
+
+        // Validate order and values first on a non-full curve, not via capacity short-circuit.
+        const Id spare = QStringLiteral("ordered-bake");
+        QVERIFY(f.doc.execute(edits::addClip(f.v2, clipOf(longPicture.id, 0, 1200, spare))));
+        const Project beforeBadBatch = f.doc.project();
+        Timeline ordered = beforeBadBatch.timeline();
+        QVERIFY(!ordered.insertTransformKeyframes(spare, {{50, {}}, {40, {}}}, sources));
+        QVERIFY(!ordered.insertTransformKeyframes(spare, {{50, {}}, {50, {}}}, sources));
+        QVERIFY(!ordered.insertTransformKeyframes(
+            spare, {{50, {}}, {60, {std::numeric_limits<double>::quiet_NaN(), 0, 1, 0}}}, sources));
+        QCOMPARE(ordered, beforeBadBatch.timeline());
+        const QString priorUndo = f.doc.undoText();
+        QVERIFY(!f.doc.execute(edits::insertTransformKeyframes(id, colliding)));
+        QCOMPARE(f.doc.project(), beforeBadBatch);
+        QCOMPARE(f.doc.undoText(), priorUndo);
+        QVERIFY(f.doc.execute(edits::setTrackLocked(f.v2, true)));
+        const Project locked = f.doc.project();
+        Timeline lockedTrack = locked.timeline();
+        QVERIFY(!lockedTrack.insertTransformKeyframes(spare, valid, sources));
+        QCOMPARE(lockedTrack, locked.timeline());
+
+        QVERIFY(direct.insertTransformKeyframes(id, valid, sources)); // Exactly fills capacity.
+        const Timeline full = direct;
+        QVERIFY(!direct.insertTransformKeyframes(id, {{1006, {}}}, sources));
+        QCOMPARE(direct, full);
+    }
+
     void batchRelinkIsOneAtomicUndoableEditAndProtectsPartialFailures()
     {
         Fixture f;

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 
 namespace ft {
 
@@ -1149,6 +1150,64 @@ Status Timeline::setTransformKeyframe(const Id& clipId, FrameCount sourceFrame,
         return valid;
     }
     clip.transformKeyframes = std::move(points);
+    return {};
+}
+
+Status Timeline::insertTransformKeyframes(const Id& clipId,
+                                          const std::vector<TransformKeyframe>& keyframes,
+                                          const SourceLookup& sources)
+{
+    const auto location = findClip(clipId);
+    if (!location) {
+        return notFound(QStringLiteral("The clip"));
+    }
+    Track& track = m_tracks[static_cast<size_t>(location->track)];
+    if (const Status editable = checkEditable(track); !editable) {
+        return editable;
+    }
+    Clip& clip = track.clips[static_cast<size_t>(location->clip)];
+    const auto limits = sources ? sources(clip.assetId) : std::nullopt;
+    if (!limits || !limits->hasVideo || track.kind != TrackKind::Video) {
+        return makeError(ErrorCode::InvalidArgument,
+                         QStringLiteral("Select a video or image clip on a video track to add "
+                                        "transform keyframes."));
+    }
+    if (keyframes.empty()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         QStringLiteral("There are no transform keyframes to insert."));
+    }
+    const auto& existing = clip.transformKeyframes;
+    constexpr auto maxKeys = static_cast<size_t>(kMaxTransformKeyframes);
+    if (existing.size() > maxKeys || keyframes.size() > maxKeys - existing.size()) {
+        return makeError(ErrorCode::OutOfRange,
+                         QStringLiteral("A clip can have at most 1000 transform keyframes."));
+    }
+    if (const Status valid = validateTransformKeyframes(keyframes, kMaxTimelineFrames); !valid) {
+        return valid;
+    }
+    if (const Status valid = validateTransformKeyframes(existing, kMaxTimelineFrames); !valid) {
+        return valid;
+    }
+    // Only the inserted points must be visible; keep dormant points left by earlier trims.
+    if (keyframes.front().sourceFrame < clip.sourceIn ||
+        keyframes.back().sourceFrame >= clip.sourceOut()) {
+        return makeError(ErrorCode::OutOfRange,
+                         QStringLiteral("Place the keyframes within the selected clip."));
+    }
+
+    std::vector<TransformKeyframe> merged;
+    merged.reserve(existing.size() + keyframes.size());
+    std::merge(existing.begin(), existing.end(), keyframes.begin(), keyframes.end(),
+               std::back_inserter(merged),
+               [](const auto& a, const auto& b) { return a.sourceFrame < b.sourceFrame; });
+    if (std::adjacent_find(merged.begin(), merged.end(), [](const auto& a, const auto& b) {
+            return a.sourceFrame == b.sourceFrame;
+        }) != merged.end()) {
+        return makeError(
+            ErrorCode::Conflict,
+            QStringLiteral("A transform keyframe already exists at that source frame."));
+    }
+    clip.transformKeyframes = std::move(merged);
     return {};
 }
 

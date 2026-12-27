@@ -10,6 +10,7 @@
 #include "media/thumbnail_cache.h"
 #include "media/waveform.h"
 #include "media_fixtures.h"
+#include "timeline/keyframe_ease_plan.h"
 
 #include <QDir>
 #include <QFile>
@@ -677,6 +678,95 @@ private slots:
         QVERIFY(isCloseTo(averageColor(held, rightProbe), Qt::blue, colorTolerance));
         QVERIFY(isCloseTo(averageColor(next, leftProbe), Qt::blue, colorTolerance));
         QVERIFY(isCloseTo(averageColor(next, rightProbe), Qt::yellow, colorTolerance));
+    }
+
+    void denselyBakedTransformEaseKeepsItsShapeAtTrimmedSourceBoundary()
+    {
+        QList<Id> ids;
+        Project p = projectWith({m_media.blue, m_media.still}, &ids);
+        QCOMPARE(ids.size(), qsizetype{2});
+        const Id lowerTrack = p.timeline().tracks()[0].id;
+        const Id upperTrack = p.timeline().tracks()[1].id;
+        QVERIFY(p.timeline().insertClip(lowerTrack, clipOf(ids[0], 0, 0, 60), p.sourceLookup()));
+        const Clip top = clipOf(ids[1], 6, 10, 40);
+        QVERIFY(p.timeline().insertClip(upperTrack, top, p.sourceLookup()));
+
+        constexpr FrameCount left = 22;
+        constexpr FrameCount early = 24;
+        constexpr FrameCount late = 28;
+        constexpr FrameCount right = 30;
+        const VideoTransform firstGeometry{-0.4, 0, 0.2, 0};
+        const VideoTransform lastGeometry{0.4, 0, 0.2, 0};
+        QVERIFY(p.timeline().setTransformKeyframe(top.id, left, firstGeometry, p.sourceLookup()));
+        QVERIFY(p.timeline().setTransformKeyframe(top.id, right, lastGeometry, p.sourceLookup()));
+        const auto timelineFrame = [&](FrameCount sourceFrame) {
+            return top.start + sourceFrame - top.sourceIn;
+        };
+
+        ProjectDocument document(std::move(p));
+
+        // Interior probes for the two quarter points and their linear controls.
+        const QRect easedEarly(23, 42, 6, 6);
+        const QRect quarterInterior(42, 42, 6, 6); // Beyond the original left endpoint.
+        const QRect linearEarly(55, 42, 6, 6);
+        const QRect linearLate(99, 42, 6, 6);
+        const QRect easedLate(132, 42, 6, 6);
+        constexpr int colorTolerance = 32;
+        const auto showsPictureAt = [&](FrameCount frame, QRect picture, QRect background) {
+            const QImage image = renderAt(document.project(), frame);
+            return !image.isNull() &&
+                   isCloseTo(averageColor(image, picture), Qt::yellow, colorTolerance) &&
+                   isCloseTo(averageColor(image, background), Qt::blue, colorTolerance);
+        };
+        QVERIFY(showsPictureAt(timelineFrame(early), linearEarly, easedEarly));
+        QVERIFY(showsPictureAt(timelineFrame(late), linearLate, easedLate));
+
+        // Use the production source segment planner and apply its ordinary
+        // frame keys in one real edit. MLT still sees only linear keys.
+        const Clip* authored = document.project().timeline().clip(top.id);
+        QVERIFY(authored);
+        const auto plan = planVisibleKeyframeEase(authored->transformKeyframes, authored->sourceIn,
+                                                  authored->sourceOut(), early,
+                                                  static_cast<std::size_t>(kMaxTransformKeyframes));
+        QVERIFY(plan);
+        QCOMPARE(plan->leftIndex, std::size_t{0});
+        QCOMPARE(plan->interiorCount, std::size_t{7});
+        std::vector<TransformKeyframe> samples;
+        samples.reserve(plan->interiorCount);
+        for (FrameCount source = left + 1; source < right; ++source) {
+            const double u = static_cast<double>(source - left) / static_cast<double>(right - left);
+            const auto eased = transformEaseFraction(TransformEase::InOut, u);
+            QVERIFY(eased);
+            VideoTransform geometry = firstGeometry;
+            geometry.x = std::lerp(firstGeometry.x, lastGeometry.x, *eased);
+            samples.push_back({source, geometry});
+        }
+        QVERIFY(document.execute(edits::insertTransformKeyframes(top.id, std::move(samples))));
+        const Clip* baked = document.project().timeline().clip(top.id);
+        QVERIFY(baked);
+        QCOMPARE(baked->transformKeyframes.size(), std::size_t{9});
+        QVERIFY(showsPictureAt(timelineFrame(left), easedEarly, easedLate));
+        QVERIFY(showsPictureAt(timelineFrame(early), easedEarly, linearEarly));
+        QVERIFY(showsPictureAt(timelineFrame(late), easedLate, linearLate));
+        QVERIFY(showsPictureAt(timelineFrame(right), easedLate, easedEarly));
+
+        // All seven samples are one undo step; the rendered linear motion returns.
+        QVERIFY(document.undo());
+        QVERIFY(!document.canUndo());
+        QVERIFY(showsPictureAt(timelineFrame(early), linearEarly, easedEarly));
+        QVERIFY(document.redo());
+        QVERIFY(showsPictureAt(timelineFrame(early), easedEarly, linearEarly));
+
+        // The first rendered sample after trimming is now the authored 1/4 point,
+        // not the original endpoint or a curve normalized to the shorter cut.
+        QVERIFY(document.execute(edits::trimClipStart(top.id, timelineFrame(early))));
+        const Clip* trimmed = document.project().timeline().clip(top.id);
+        QVERIFY(trimmed);
+        QCOMPARE(trimmed->sourceIn, early);
+        QCOMPARE(trimmed->transformKeyframes.size(), std::size_t{9});
+        QVERIFY(showsPictureAt(trimmed->start, quarterInterior, linearEarly));
+        QVERIFY(showsPictureAt(timelineFrame(late), easedLate, linearLate));
+        QVERIFY(showsPictureAt(timelineFrame(right), easedLate, easedEarly));
     }
 
     void transformRotationAlphaAndPreviewResolution()

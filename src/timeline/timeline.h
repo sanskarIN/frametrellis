@@ -110,6 +110,10 @@ public:
     Status clearOpacityKeyframes(const Id& clipId);
     Status setTransformKeyframe(const Id& clipId, FrameCount sourceFrame,
                                 const VideoTransform& value, const SourceLookup& sources);
+    /// Atomically insert new visible-source transform keys; existing keys are never overwritten.
+    Status insertTransformKeyframes(const Id& clipId,
+                                    const std::vector<TransformKeyframe>& keyframes,
+                                    const SourceLookup& sources);
     Status removeTransformKeyframe(const Id& clipId, FrameCount sourceFrame);
     Status clearTransformKeyframes(const Id& clipId);
     /// Reset scalar picture adjustments, opacity and transforms, preserving audio and fades.

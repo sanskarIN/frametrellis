@@ -138,6 +138,9 @@ std::unique_ptr<EditCommand> removeOpacityKeyframe(const Id& clipId, FrameCount 
 std::unique_ptr<EditCommand> clearOpacityKeyframes(const Id& clipId);
 std::unique_ptr<EditCommand> setTransformKeyframe(const Id& clipId, FrameCount sourceFrame,
                                                   const VideoTransform& value);
+/// Bake ordinary transform points as one edit without merging into nearby gestures.
+std::unique_ptr<EditCommand> insertTransformKeyframes(const Id& clipId,
+                                                      std::vector<TransformKeyframe> keyframes);
 std::unique_ptr<EditCommand> removeTransformKeyframe(const Id& clipId, FrameCount sourceFrame);
 std::unique_ptr<EditCommand> clearTransformKeyframes(const Id& clipId);
 

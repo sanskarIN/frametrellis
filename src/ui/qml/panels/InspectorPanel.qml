@@ -633,6 +633,12 @@ PanelFrame {
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
                 }
+                FtButton {
+                    objectName: "clearTransformKeyframes"
+                    text: qsTr("Reset all transforms")
+                    enabled: (panel.transformAutomation.count || 0) > 0
+                    onClicked: panel.app.timeline.clearSelectedTransformKeyframes()
+                }
                 ColumnLayout {
                     id: transformEaseControls
                     Layout.fillWidth: true
@@ -695,12 +701,6 @@ PanelFrame {
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
-                }
-                FtButton {
-                    objectName: "clearTransformKeyframes"
-                    text: qsTr("Reset all transforms")
-                    enabled: (panel.transformAutomation.count || 0) > 0
-                    onClicked: panel.app.timeline.clearSelectedTransformKeyframes()
                 }
                 Text {
                     text: qsTr("One point applies to the whole clip; add more to animate. Positive position moves right/down from the canvas centre. Rotation includes full turns.")

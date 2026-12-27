@@ -3604,10 +3604,21 @@ private slots:
         QCOMPARE(m_app->timeline()->transformAutomation().value(QStringLiteral("count")).toInt(),
                  1);
         m_app->project()->undo();
-        QVERIFY(click(QStringLiteral("clearTransformKeyframes")));
-        QCOMPARE(m_app->timeline()->transformAutomation().value(QStringLiteral("count")).toInt(),
-                 0);
+        const Timeline beforeClear = m_app->project()->project().timeline();
+        QCOMPARE(beforeClear, beforeReset);
+        clickInspectorAutomationButton(QStringLiteral("clearTransformKeyframes"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE(
+            m_app->timeline()->transformAutomation().value(QStringLiteral("count")).toInt(), 0);
+        const Clip* cleared = m_app->project()->project().timeline().clip(original.id);
+        QVERIFY(cleared);
+        QVERIFY(cleared->transformKeyframes.empty());
+        QCOMPARE(cleared->audioKeyframes, beforeClear.clip(original.id)->audioKeyframes);
+        QCOMPARE(cleared->opacityKeyframes, beforeClear.clip(original.id)->opacityKeyframes);
         m_app->project()->undo();
+        QCOMPARE(m_app->project()->project().timeline(), beforeClear);
         QQuickItem* badge =
             findItem(clipItem(original.id), QStringLiteral("transformBadge:") + original.id);
         QVERIFY(badge && badge->isVisible());

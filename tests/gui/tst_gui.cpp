@@ -104,6 +104,55 @@ private:
         return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
     }
 
+    void clickInspectorAutomationButton(const QString& name)
+    {
+        const auto findButton = [&] { return findItem(m_window->contentItem(), name); };
+        QTRY_VERIFY2(findButton(), qPrintable(QStringLiteral("Missing Inspector button: ") + name));
+        QQuickItem* button = findButton();
+        QTRY_VERIFY2(button->isVisible(),
+                     qPrintable(QStringLiteral("Hidden Inspector button: ") + name));
+        QTRY_VERIFY2(button->isEnabled(),
+                     qPrintable(QStringLiteral("Disabled Inspector button: ") + name));
+
+        QQuickItem* scroll = findItem(m_window->contentItem(), QStringLiteral("inspectorScroll"));
+        QVERIFY2(scroll, "Missing Inspector ScrollView");
+        QQuickItem* viewport =
+            qobject_cast<QQuickItem*>(scroll->property("contentItem").value<QObject*>());
+        QVERIFY2(viewport, "Missing Inspector content Flickable");
+        QTRY_VERIFY2(viewport->height() > 0 && button->width() > 0 && button->height() > 0,
+                     qPrintable(QStringLiteral("Unlaid Inspector button: ") + name));
+
+        const auto centreInViewport = [&] {
+            return button->mapToItem(viewport, QPointF(button->width() / 2, button->height() / 2));
+        };
+        const qreal previousY = viewport->property("contentY").toReal();
+        const auto restore = qScopeGuard([&] { viewport->setProperty("contentY", previousY); });
+        const qreal originY = viewport->property("originY").toReal();
+        const qreal maximumY =
+            originY +
+            std::max<qreal>(0, viewport->property("contentHeight").toReal() - viewport->height());
+        const qreal centredY = previousY + centreInViewport().y() - viewport->height() / 2;
+        QVERIFY2(viewport->setProperty("contentY", std::clamp(centredY, originY, maximumY)),
+                 "Could not scroll the Inspector content Flickable");
+
+        const auto canClick = [&] {
+            const auto inViewport = centreInViewport();
+            return button->isVisible() && button->isEnabled() && button->window() == m_window &&
+                   QRectF(0, 0, viewport->width(), viewport->height()).contains(inViewport) &&
+                   QRect(QPoint(), m_window->size()).contains(centreOf(button));
+        };
+        QTRY_VERIFY2(
+            canClick(),
+            qPrintable(QStringLiteral("Inspector button did not scroll into view: ") + name));
+        QSignalSpy clicks(button, SIGNAL(clicked()));
+        QVERIFY2(clicks.isValid(),
+                 qPrintable(QStringLiteral("Missing button click signal: ") + name));
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centreOf(button));
+        QTRY_VERIFY2(
+            clicks.size() == 1,
+            qPrintable(QStringLiteral("Inspector mouse click was not received once: ") + name));
+    }
+
     void drag(QPoint from, QPoint to)
     {
         QTest::mousePress(m_window, Qt::LeftButton, Qt::NoModifier, from);
@@ -3946,12 +3995,11 @@ private slots:
         seek(20);
         QTRY_VERIFY(canCopy(true));
 
-        const auto activateCopyButton = [&](const QString& name) {
-            QQuickItem* button = findItem(m_window->contentItem(), name);
-            return button && button->isEnabled() && QMetaObject::invokeMethod(button, "clicked");
-        };
         const FrameCount target = original.sourceIn + 20;
-        QVERIFY(activateCopyButton(QStringLiteral("copyPreviousAudioKeyframe")));
+        clickInspectorAutomationButton(QStringLiteral("copyPreviousAudioKeyframe"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         const Timeline audioCopy = project->project().timeline();
         const Clip* audioClip = audioCopy.clip(original.id);
         QCOMPARE(audioClip->audioKeyframes.size(), size_t{4});
@@ -3963,7 +4011,10 @@ private slots:
         project->undo();
         QCOMPARE(project->project().timeline(), audioCopy);
 
-        QVERIFY(activateCopyButton(QStringLiteral("copyPreviousOpacityKeyframe")));
+        clickInspectorAutomationButton(QStringLiteral("copyPreviousOpacityKeyframe"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         const Timeline opacityCopy = project->project().timeline();
         const Clip* opacityClip = opacityCopy.clip(original.id);
         QCOMPARE(opacityClip->opacityKeyframes.size(), size_t{4});
@@ -3975,7 +4026,10 @@ private slots:
         project->undo();
         QCOMPARE(project->project().timeline(), opacityCopy);
 
-        QVERIFY(activateCopyButton(QStringLiteral("copyPreviousTransformKeyframe")));
+        clickInspectorAutomationButton(QStringLiteral("copyPreviousTransformKeyframe"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         const Timeline allCopied = project->project().timeline();
         const Clip* copied = allCopied.clip(original.id);
         QCOMPARE(copied->transformKeyframes.size(), size_t{4});

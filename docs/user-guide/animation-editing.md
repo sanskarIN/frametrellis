@@ -14,8 +14,10 @@ sections where those properties are available.
   existing points unchanged. Undo removes the added point. The project
   format is unchanged; this is an editable point, not a new curve mode.
 - Transform triangles on a timeline clip mark its authored visible points.
-  The volume diamonds and opacity squares remain separate. At low zoom,
-  Transform triangles in the same pixel are drawn once.
+  Volume diamonds, opacity squares, and Transform triangles use different
+  shapes, but can overlap at the same frame. At low zoom, Transform triangles
+  in the same pixel are drawn once; zoom in if the clip is too narrow to show
+  triangles (8 pixels or less).
 
 Copy and hold are unavailable on a locked track, during playback, outside
 the trim, or when the curve cannot accept another point. Trimming does

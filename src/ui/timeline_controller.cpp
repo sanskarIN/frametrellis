@@ -29,6 +29,12 @@ bool validTimelineFrame(double frame)
 {
     return std::isfinite(frame) && frame >= 0.0 && frame <= static_cast<double>(kMaxTimelineFrames);
 }
+
+bool transformAutomationAvailable(const Track* track, const MediaAsset* asset)
+{
+    return asset && asset->info.hasVideo && track && track->kind == TrackKind::Video &&
+           engine::MltRuntime::capabilities().transformFilter;
+}
 } // namespace
 
 TimelineController::TimelineController(ProjectController* project, PlaybackController* playback,
@@ -2196,9 +2202,7 @@ QVariantMap TimelineController::transformAutomation() const
     const FrameCount frame = m_playback->positionFrames();
     const FrameCount sourceFrame =
         clip->sourceIn + std::clamp<FrameCount>(frame - clip->start, 0, clip->duration - 1);
-    const bool available = asset && asset->info.hasVideo && track &&
-                           track->kind == TrackKind::Video &&
-                           engine::MltRuntime::capabilities().transformFilter;
+    const bool available = transformAutomationAvailable(track, asset);
     bool atKeyframe = false;
     bool hasPrevious = false;
     bool hasNext = false;
@@ -2228,6 +2232,36 @@ QVariantMap TimelineController::transformAutomation() const
             {QStringLiteral("rotation"), value.rotation},
             {QStringLiteral("hasPrevious"), hasPrevious},
             {QStringLiteral("hasNext"), hasNext}};
+}
+
+QVariantList TimelineController::transformKeyframeStops() const
+{
+    const Clip* clip = singleSelectedClip();
+    const Track* track = clip ? project().timeline().trackOfClip(clip->id) : nullptr;
+    if (!clip || !track || track->locked ||
+        !transformAutomationAvailable(track, project().asset(clip->assetId))) {
+        return {};
+    }
+
+    QVariantList result;
+    const FrameCount sourceOut = clip->sourceOut();
+    const FrameRate& rate = project().settings().frameRate;
+    for (const TransformKeyframe& point : clip->transformKeyframes) {
+        if (point.sourceFrame < clip->sourceIn) {
+            continue;
+        }
+        if (point.sourceFrame >= sourceOut) {
+            break;
+        }
+        const FrameCount timelineFrame = clip->start + (point.sourceFrame - clip->sourceIn);
+        result.push_back(QVariantMap{
+            {QStringLiteral("clipId"), clip->id},
+            {QStringLiteral("sourceFrame"), static_cast<double>(point.sourceFrame)},
+            {QStringLiteral("timelineFrame"), static_cast<double>(timelineFrame)},
+            {QStringLiteral("label"), timecode::format(timelineFrame, rate)},
+        });
+    }
+    return result;
 }
 
 bool TimelineController::setTransformAtPlayhead(double x, double y, double scale, double rotation)
@@ -2327,10 +2361,41 @@ void TimelineController::seekTransformKeyframe(bool forward)
         }
     }
     if (target) {
-        m_playback->pause();
-        m_project->document()->breakMerge();
-        m_playback->seek(static_cast<double>(*target));
+        seekTransformTimelineFrame(*target);
     }
+}
+
+void TimelineController::seekTransformTimelineFrame(FrameCount frame)
+{
+    m_playback->pause();
+    m_project->document()->breakMerge();
+    m_playback->seek(static_cast<double>(frame));
+}
+
+bool TimelineController::seekToTransformKeyframe(const QString& clipId, double sourceFrame)
+{
+    const Clip* clip = singleSelectedClip();
+    const Track* track = clip ? project().timeline().trackOfClip(clip->id) : nullptr;
+    if (!clip || !track || track->locked || clipId.isEmpty() || clip->id != clipId ||
+        !validTimelineFrame(sourceFrame) || std::trunc(sourceFrame) != sourceFrame ||
+        !transformAutomationAvailable(track, project().asset(clip->assetId))) {
+        return false;
+    }
+
+    const auto frame = static_cast<FrameCount>(sourceFrame);
+    if (frame < clip->sourceIn || frame >= clip->sourceOut()) {
+        return false;
+    }
+    const auto& points = clip->transformKeyframes;
+    const auto point = std::lower_bound(
+        points.begin(), points.end(), frame,
+        [](const TransformKeyframe& key, FrameCount target) { return key.sourceFrame < target; });
+    if (point == points.end() || point->sourceFrame != frame) {
+        return false;
+    }
+
+    seekTransformTimelineFrame(clip->start + (frame - clip->sourceIn));
+    return true;
 }
 
 void TimelineController::previousTransformKeyframe()

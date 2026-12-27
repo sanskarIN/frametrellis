@@ -39,6 +39,8 @@ class TimelineController : public QObject
     Q_PROPERTY(QVariantMap opacityAutomation READ opacityAutomation NOTIFY opacityAutomationChanged)
     Q_PROPERTY(
         QVariantMap transformAutomation READ transformAutomation NOTIFY transformAutomationChanged)
+    Q_PROPERTY(
+        QVariantList transformKeyframeStops READ transformKeyframeStops NOTIFY selectedClipChanged)
     Q_PROPERTY(bool transformHandlesVisible READ transformHandlesVisible WRITE
                    setTransformHandlesVisible NOTIFY transformHandlesVisibleChanged)
     Q_PROPERTY(
@@ -69,6 +71,8 @@ public:
     [[nodiscard]] QVariantMap audioAutomation() const;
     [[nodiscard]] QVariantMap opacityAutomation() const;
     [[nodiscard]] QVariantMap transformAutomation() const;
+    /// Authored source-frame stops visible in the current single-clip selection.
+    [[nodiscard]] QVariantList transformKeyframeStops() const;
     [[nodiscard]] bool transformHandlesVisible() const { return m_transformHandlesVisible; }
     void setTransformHandlesVisible(bool visible);
     [[nodiscard]] double duration() const;
@@ -259,6 +263,8 @@ public:
     Q_INVOKABLE bool clearSelectedTransformKeyframes();
     Q_INVOKABLE void previousTransformKeyframe();
     Q_INVOKABLE void nextTransformKeyframe();
+    /// Seek to a currently visible authored stop on the exact selected clip.
+    Q_INVOKABLE bool seekToTransformKeyframe(const QString& clipId, double sourceFrame);
 
     // Transitions
     [[nodiscard]] QVariantMap selectedTransition() const;
@@ -333,6 +339,7 @@ private:
     void seekAudioKeyframe(bool forward);
     void seekOpacityKeyframe(bool forward);
     void seekTransformKeyframe(bool forward);
+    void seekTransformTimelineFrame(FrameCount frame);
     bool m_transformHandlesVisible = false;
 
     ProjectController* m_project;

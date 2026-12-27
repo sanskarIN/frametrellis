@@ -539,6 +539,37 @@ PanelFrame {
                         onClicked: panel.app.timeline.nextTransformKeyframe()
                     }
                 }
+                ComboBox {
+                    id: transformKeyframeJump
+                    objectName: "transformKeyframeJump"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    model: panel.app.timeline.transformKeyframeStops
+                    textRole: "label"
+                    currentIndex: -1
+                    enabled: count > 0
+                    displayText: count > 0 ? qsTr("Jump to Transform keyframe")
+                                           : qsTr("No visible Transform keyframes")
+                    Accessible.name: qsTr("Jump to Transform keyframe")
+                    Accessible.description: count > 0
+                                            ? qsTr("Choose a timecode to move the playhead to a keyframe within this trim.")
+                                            : qsTr("There are no Transform keyframes within this trim.")
+
+                    // Dismiss choices tied to a replaced selection or edited trim.
+                    onModelChanged: {
+                        if (transformKeyframeJump.popup && transformKeyframeJump.popup.visible)
+                            transformKeyframeJump.popup.close()
+                    }
+
+                    // Only user activation jumps, not selection or model changes.
+                    onActivated: index => {
+                        const row = model[index]
+                        if (row)
+                            panel.app.timeline.seekToTransformKeyframe(row.clipId, row.sourceFrame)
+                        // Reset the choice so the same point can be picked again.
+                        transformKeyframeJump.currentIndex = -1
+                    }
+                }
                 FtButton {
                     objectName: "clearTransformKeyframes"
                     text: qsTr("Reset all transforms")

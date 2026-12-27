@@ -25,15 +25,15 @@ namespace {
 constexpr double kZoomStep = 1.4;
 constexpr int kStillSeconds = 5;
 
-bool validTimelineFrame(double frame)
-{
-    return std::isfinite(frame) && frame >= 0.0 && frame <= static_cast<double>(kMaxTimelineFrames);
-}
-
 bool transformAutomationAvailable(const Track* track, const MediaAsset* asset)
 {
     return asset && asset->info.hasVideo && track && track->kind == TrackKind::Video &&
            engine::MltRuntime::capabilities().transformFilter;
+}
+
+bool validTimelineFrame(double frame)
+{
+    return std::isfinite(frame) && frame >= 0.0 && frame <= static_cast<double>(kMaxTimelineFrames);
 }
 } // namespace
 

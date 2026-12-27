@@ -521,24 +521,6 @@ PanelFrame {
                         onClicked: panel.app.timeline.removeTransformKeyframeAtPlayhead()
                     }
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.spacingS
-                    FtButton {
-                        objectName: "previousTransformKeyframe"
-                        text: qsTr("Previous point")
-                        Layout.fillWidth: true
-                        enabled: panel.transformAutomation.hasPrevious || false
-                        onClicked: panel.app.timeline.previousTransformKeyframe()
-                    }
-                    FtButton {
-                        objectName: "nextTransformKeyframe"
-                        text: qsTr("Next point")
-                        Layout.fillWidth: true
-                        enabled: panel.transformAutomation.hasNext || false
-                        onClicked: panel.app.timeline.nextTransformKeyframe()
-                    }
-                }
                 ComboBox {
                     id: transformKeyframeJump
                     objectName: "transformKeyframeJump"
@@ -568,6 +550,24 @@ PanelFrame {
                             panel.app.timeline.seekToTransformKeyframe(row.clipId, row.sourceFrame)
                         // Reset the choice so the same point can be picked again.
                         transformKeyframeJump.currentIndex = -1
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spacingS
+                    FtButton {
+                        objectName: "previousTransformKeyframe"
+                        text: qsTr("Previous point")
+                        Layout.fillWidth: true
+                        enabled: panel.transformAutomation.hasPrevious || false
+                        onClicked: panel.app.timeline.previousTransformKeyframe()
+                    }
+                    FtButton {
+                        objectName: "nextTransformKeyframe"
+                        text: qsTr("Next point")
+                        Layout.fillWidth: true
+                        enabled: panel.transformAutomation.hasNext || false
+                        onClicked: panel.app.timeline.nextTransformKeyframe()
                     }
                 }
                 FtButton {

@@ -3868,6 +3868,50 @@ private slots:
         flick->setProperty("contentY", 0);
     }
 
+    void opacityKeyframesAlsoWorkForStillImages()
+    {
+        const Timeline initial = m_app->project()->project().timeline();
+        Id imageClip;
+        for (const Track& track : initial.tracks()) {
+            for (const Clip& clip : track.clips) {
+                const MediaAsset* asset = m_app->project()->project().asset(clip.assetId);
+                if (track.kind == TrackKind::Video && asset &&
+                    asset->info.kind == MediaKind::Image) {
+                    imageClip = clip.id;
+                    break;
+                }
+            }
+        }
+        QVERIFY(!imageClip.isEmpty());
+        const Clip* image = initial.clip(imageClip);
+        m_app->timeline()->select(imageClip, false);
+        m_app->playback()->seek(static_cast<double>(image->start + 10));
+        QVERIFY(m_app->timeline()->opacityAutomation().value(QStringLiteral("canEdit")).toBool());
+        QVERIFY(m_app->timeline()->setOpacityKeyframeAtPlayhead(0.5));
+        m_app->timeline()->endEdit();
+        QVERIFY(!m_app->timeline()->audioAutomation().value(QStringLiteral("available")).toBool());
+        QVERIFY(!m_app->timeline()->setAudioKeyframeAtPlayhead(-12));
+        m_app->project()->undo();
+        QCOMPARE(m_app->project()->project().timeline(), initial);
+        QVERIFY(m_app->timeline()->transformAutomation().value(QStringLiteral("canEdit")).toBool());
+        QVERIFY(m_app->timeline()->setTransformAtPlayhead(0.25, -0.25, 0.5, 90));
+        m_app->timeline()->endEdit();
+        const Timeline transformed = m_app->project()->project().timeline();
+        QVERIFY(!m_app->timeline()->setTransformAtPlayhead(0, 0, 0, 0));
+        QVERIFY(!m_app->timeline()->setTransformAtPlayhead(std::numeric_limits<double>::quiet_NaN(),
+                                                           0, 1, 0));
+        QVERIFY(!m_app->timeline()->setTransformComponent(QStringLiteral("unknown"), 1));
+        QCOMPARE(m_app->project()->project().timeline(), transformed);
+        m_app->project()->undo();
+        QCOMPARE(m_app->project()->project().timeline(), initial);
+        m_app->timeline()->clearSelection();
+        m_app->timeline()->setTransformHandlesVisible(true);
+        QQuickItem* overlay =
+            findItem(m_window->contentItem(), QStringLiteral("monitorTransformOverlay"));
+        QVERIFY(overlay && !overlay->isVisible());
+        m_app->timeline()->setTransformHandlesVisible(false);
+    }
+
     void authoredTransformKeyframeNavigatorJumpsOnlyOnActivation()
     {
         auto* timeline = m_app->timeline();
@@ -4081,50 +4125,6 @@ private slots:
         QCOMPARE(activation.count(), 2);
         QCOMPARE(project->project().timeline(), trimmed);
         refuse(probe.id, source(18)); // The removed row cannot be used after refresh.
-    }
-
-    void opacityKeyframesAlsoWorkForStillImages()
-    {
-        const Timeline initial = m_app->project()->project().timeline();
-        Id imageClip;
-        for (const Track& track : initial.tracks()) {
-            for (const Clip& clip : track.clips) {
-                const MediaAsset* asset = m_app->project()->project().asset(clip.assetId);
-                if (track.kind == TrackKind::Video && asset &&
-                    asset->info.kind == MediaKind::Image) {
-                    imageClip = clip.id;
-                    break;
-                }
-            }
-        }
-        QVERIFY(!imageClip.isEmpty());
-        const Clip* image = initial.clip(imageClip);
-        m_app->timeline()->select(imageClip, false);
-        m_app->playback()->seek(static_cast<double>(image->start + 10));
-        QVERIFY(m_app->timeline()->opacityAutomation().value(QStringLiteral("canEdit")).toBool());
-        QVERIFY(m_app->timeline()->setOpacityKeyframeAtPlayhead(0.5));
-        m_app->timeline()->endEdit();
-        QVERIFY(!m_app->timeline()->audioAutomation().value(QStringLiteral("available")).toBool());
-        QVERIFY(!m_app->timeline()->setAudioKeyframeAtPlayhead(-12));
-        m_app->project()->undo();
-        QCOMPARE(m_app->project()->project().timeline(), initial);
-        QVERIFY(m_app->timeline()->transformAutomation().value(QStringLiteral("canEdit")).toBool());
-        QVERIFY(m_app->timeline()->setTransformAtPlayhead(0.25, -0.25, 0.5, 90));
-        m_app->timeline()->endEdit();
-        const Timeline transformed = m_app->project()->project().timeline();
-        QVERIFY(!m_app->timeline()->setTransformAtPlayhead(0, 0, 0, 0));
-        QVERIFY(!m_app->timeline()->setTransformAtPlayhead(std::numeric_limits<double>::quiet_NaN(),
-                                                           0, 1, 0));
-        QVERIFY(!m_app->timeline()->setTransformComponent(QStringLiteral("unknown"), 1));
-        QCOMPARE(m_app->project()->project().timeline(), transformed);
-        m_app->project()->undo();
-        QCOMPARE(m_app->project()->project().timeline(), initial);
-        m_app->timeline()->clearSelection();
-        m_app->timeline()->setTransformHandlesVisible(true);
-        QQuickItem* overlay =
-            findItem(m_window->contentItem(), QStringLiteral("monitorTransformOverlay"));
-        QVERIFY(overlay && !overlay->isVisible());
-        m_app->timeline()->setTransformHandlesVisible(false);
     }
 
     void transportSkipsAndSequenceMidpointKeepProjectUnchanged()

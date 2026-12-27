@@ -159,7 +159,7 @@ jobs:
             timeout: 100
           - os: macos-15-intel
             arch: x64
-            timeout: 200
+            timeout: 360
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
     steps:

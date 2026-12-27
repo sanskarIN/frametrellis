@@ -630,6 +630,55 @@ private slots:
         QVERIFY(isCloseTo(sample(22, 80, 45), Qt::red));
     }
 
+    void bakedTransformHoldSwitchesOnTheNextSourceFrameAfterTrim()
+    {
+        QList<Id> ids;
+        Project p = projectWith({m_media.blue, m_media.still}, &ids);
+        QCOMPARE(ids.size(), qsizetype{2});
+        const Id lowerTrack = p.timeline().tracks()[0].id;
+        const Id upperTrack = p.timeline().tracks()[1].id;
+        QVERIFY(p.timeline().insertClip(lowerTrack, clipOf(ids[0], 0, 0, 60), p.sourceLookup()));
+        const Clip top = clipOf(ids[1], 6, 10, 44);
+        QVERIFY(p.timeline().insertClip(upperTrack, top, p.sourceLookup()));
+
+        constexpr FrameCount left = 12;
+        constexpr FrameCount right = 40;
+        const VideoTransform oldGeometry{-0.25, 0, 0.5, 0};
+        const VideoTransform nextGeometry{0.25, 0, 0.5, 0};
+        QVERIFY(p.timeline().setTransformKeyframe(top.id, left, oldGeometry, p.sourceLookup()));
+        QVERIFY(p.timeline().setTransformKeyframe(top.id, right, nextGeometry, p.sourceLookup()));
+        QVERIFY(p.timeline().trimClipStart(top.id, 16, p.sourceLookup()));
+        const Clip* trimmed = p.timeline().clip(top.id);
+        QVERIFY(trimmed);
+        QCOMPARE(trimmed->sourceIn, FrameCount{20});
+        QCOMPARE(trimmed->transformKeyframes.size(), std::size_t{2});
+        QCOMPARE(trimmed->transformKeyframes.front().sourceFrame, left); // Trimmed-out key stays.
+        const FrameCount lastHeld = trimmed->start + (right - 1) - trimmed->sourceIn;
+        const FrameCount firstNext = lastHeld + 1;
+        QCOMPARE(lastHeld, FrameCount{35});
+
+        // Probe well inside either moved picture and its revealed background.
+        const QRect leftProbe(36, 41, 8, 8);
+        const QRect rightProbe(116, 41, 8, 8);
+        constexpr int colorTolerance = 32;
+        const QImage linear = renderAt(p, lastHeld);
+        QVERIFY(!linear.isNull());
+        QVERIFY(isCloseTo(averageColor(linear, leftProbe), Qt::blue, colorTolerance));
+        QVERIFY(isCloseTo(averageColor(linear, rightProbe), Qt::yellow, colorTolerance));
+
+        // A baked hold is an ordinary real key, not an MLT interpolation mode.
+        QVERIFY(
+            p.timeline().setTransformKeyframe(top.id, right - 1, oldGeometry, p.sourceLookup()));
+        const QImage held = renderAt(p, lastHeld);
+        const QImage next = renderAt(p, firstNext);
+        QVERIFY(!held.isNull());
+        QVERIFY(!next.isNull());
+        QVERIFY(isCloseTo(averageColor(held, leftProbe), Qt::yellow, colorTolerance));
+        QVERIFY(isCloseTo(averageColor(held, rightProbe), Qt::blue, colorTolerance));
+        QVERIFY(isCloseTo(averageColor(next, leftProbe), Qt::blue, colorTolerance));
+        QVERIFY(isCloseTo(averageColor(next, rightProbe), Qt::yellow, colorTolerance));
+    }
+
     void transformRotationAlphaAndPreviewResolution()
     {
         const QString path = m_dir.filePath(QStringLiteral("transform-quadrants.png"));

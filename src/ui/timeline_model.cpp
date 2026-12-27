@@ -81,6 +81,24 @@ QVariant ClipListModel::data(const QModelIndex& index, int role) const
     }
     case TransformPointCountRole:
         return row.onAudioTrack ? 0 : static_cast<int>(c.transformKeyframes.size());
+    case TransformMarkerFramesRole: {
+        QVariantList frames;
+        if (row.onAudioTrack) {
+            return frames;
+        }
+        const auto first =
+            std::lower_bound(c.transformKeyframes.begin(), c.transformKeyframes.end(), c.sourceIn,
+                             [](const TransformKeyframe& point, FrameCount sourceFrame) {
+                                 return point.sourceFrame < sourceFrame;
+                             });
+        // A transform has several coordinates, not one meaningful envelope
+        // height. Expose only authored frames in the visible half-open cut.
+        for (auto it = first; it != c.transformKeyframes.end() && it->sourceFrame < c.sourceOut();
+             ++it) {
+            frames.append(static_cast<double>(it->sourceFrame - c.sourceIn));
+        }
+        return frames;
+    }
     case OpacityEnvelopeRole: {
         QVariantList points;
         if (c.opacityKeyframes.empty() || row.onAudioTrack) {
@@ -125,7 +143,8 @@ QHash<int, QByteArray> ClipListModel::roleNames() const
             {WaveformRole, "waveform"},
             {AudioEnvelopeRole, "audioEnvelope"},
             {OpacityEnvelopeRole, "opacityEnvelope"},
-            {TransformPointCountRole, "transformPointCount"}};
+            {TransformPointCountRole, "transformPointCount"},
+            {TransformMarkerFramesRole, "transformMarkerFrames"}};
 }
 
 void ClipListModel::setClips(const Track& track, const Project& project, const QSet<Id>& selection)

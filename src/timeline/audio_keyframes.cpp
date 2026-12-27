@@ -36,7 +36,7 @@ double audioKeyframeDecibels(const std::vector<AudioKeyframe>& points, FrameCoun
     const auto right = std::lower_bound(
         points.begin(), points.end(), sourceFrame,
         [](const AudioKeyframe& point, FrameCount frame) { return point.sourceFrame < frame; });
-    if (right == points.begin()) {
+    if (right == points.begin() || (right != points.end() && right->sourceFrame == sourceFrame)) {
         return right->decibels;
     }
     if (right == points.end()) {

@@ -42,6 +42,40 @@ class TimelineModelTest : public QObject
     Q_OBJECT
 
 private slots:
+    void transformMarkersFollowVisibleSourceTrim()
+    {
+        const Project project = Project::createNew(QStringLiteral("Transform markers"), {});
+        Track track = makeVideoTrack(1);
+        auto& clip = track.clips.front();
+        clip.start = 100;
+        clip.sourceIn = 10;
+        clip.transformKeyframes = {{9, {}}, {10, {}}, {12, {}}, {14, {}}, {15, {}}};
+        const QVariantList visible{0.0, 2.0, 4.0};
+        const QVariantList trimmed{0.0, 2.0};
+
+        ui::ClipListModel model;
+        model.setClips(track, project, {});
+        QCOMPARE(model.roleNames().value(ui::ClipListModel::TransformMarkerFramesRole),
+                 QByteArray("transformMarkerFrames"));
+        QCOMPARE(model.data(model.index(0), ui::ClipListModel::TransformMarkerFramesRole).toList(),
+                 visible);
+        QCOMPARE(model.data(model.index(0), ui::ClipListModel::TransformPointCountRole).toInt(), 5);
+
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        clip.sourceIn = 12;
+        clip.duration = 3;
+        model.setClips(track, project, {});
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(model.data(model.index(0), ui::ClipListModel::TransformMarkerFramesRole).toList(),
+                 trimmed);
+
+        track.kind = TrackKind::Audio;
+        model.setClips(track, project, {});
+        QVERIFY(model.data(model.index(0), ui::ClipListModel::TransformMarkerFramesRole)
+                    .toList()
+                    .isEmpty());
+    }
+
     void unchangedLargeTrackDoesNotInvalidateDelegates()
     {
         // Repeated playback/selection refreshes must not rebind 10,000 unchanged clips.

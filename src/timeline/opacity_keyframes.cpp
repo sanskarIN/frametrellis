@@ -36,7 +36,7 @@ double opacityKeyframeValue(const std::vector<OpacityKeyframe>& points, FrameCou
     const auto right = std::lower_bound(
         points.begin(), points.end(), sourceFrame,
         [](const OpacityKeyframe& point, FrameCount frame) { return point.sourceFrame < frame; });
-    if (right == points.begin()) {
+    if (right == points.begin() || (right != points.end() && right->sourceFrame == sourceFrame)) {
         return right->opacity;
     }
     if (right == points.end()) {

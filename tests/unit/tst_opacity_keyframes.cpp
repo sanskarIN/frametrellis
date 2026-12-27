@@ -79,6 +79,22 @@ class OpacityKeyframeTest : public QObject
     Q_OBJECT
 
 private slots:
+    void exactFramesReturnAuthoredValues()
+    {
+        constexpr double first = 1.0;
+        constexpr double middle = 0.01414213562373095;
+        constexpr double next = 0.9;
+        constexpr double last = 0.02718281828459045;
+        const std::vector<OpacityKeyframe> points{
+            {10, first}, {12, middle}, {14, next}, {16, last}};
+
+        QVERIFY(validateOpacityKeyframes(points, kMaxTimelineFrames));
+        QVERIFY(opacityKeyframeValue(points, 12) == middle);
+        QVERIFY(opacityKeyframeValue(points, 16) == last);
+        QCOMPARE(opacityKeyframeValue(points, 11), (first + middle) / 2.0);
+        QCOMPARE(opacityKeyframeValue(points, 15), (next + last) / 2.0);
+    }
+
     void interpolationAndHeldEndpoints()
     {
         QCOMPARE(opacityKeyframeValue({}, 50), 1.0);

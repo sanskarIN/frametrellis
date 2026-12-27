@@ -31,6 +31,7 @@ Rectangle {
     required property real gain
     required property var audioEnvelope
     required property int transformPointCount
+    required property var transformMarkerFrames
     required property var opacityEnvelope
     required property real viewportLeft
     required property real viewportWidth
@@ -101,7 +102,7 @@ Rectangle {
         opacity: clip.muted ? 0.35 : 0.8
     }
 
-    // White diamonds are volume points; accent squares are opacity points.
+    // White diamonds are volume, accent squares opacity, and triangles show transform time.
     AutomationEnvelope {
         objectName: "audioEnvelope:" + clip.clipId
         points: clip.audioEnvelope
@@ -128,6 +129,20 @@ Rectangle {
         lineColor: Theme.accent
         valueField: "opacity"
         diamonds: false
+        highlighted: clip.selected
+        height: clip.height
+    }
+
+    AutomationEnvelope {
+        objectName: "transformMarkers:" + clip.clipId
+        points: clip.transformMarkerFrames
+        clipOffset: clip.x
+        clipWidth: clip.width
+        pixelsPerFrame: clip.ppf
+        viewportLeft: clip.viewportLeft
+        viewportWidth: clip.viewportWidth
+        lineColor: Theme.iris
+        markersOnly: true
         highlighted: clip.selected
         height: clip.height
     }

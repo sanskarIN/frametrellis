@@ -33,3 +33,8 @@ ft_add_test(tst_media_audit SOURCES tst_media_audit.cpp LIBS ft_project LABELS u
 ft_add_test(tst_timeline_review SOURCES tst_timeline_review.cpp LIBS ft_project LABELS unit)
 ft_add_test(tst_project_workflow_integration SOURCES tst_project_workflow_integration.cpp LIBS ft_project LABELS unit)
 ft_add_test(tst_rendering SOURCES tst_rendering.cpp LIBS ft_rendering LABELS unit)
+add_executable(tst_keyframe_hold_plan tst_keyframe_hold_plan.cpp)
+target_include_directories(tst_keyframe_hold_plan PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(tst_keyframe_hold_plan PRIVATE ft_compile_options)
+add_test(NAME tst_keyframe_hold_plan COMMAND tst_keyframe_hold_plan)
+set_tests_properties(tst_keyframe_hold_plan PROPERTIES LABELS unit)

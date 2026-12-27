@@ -17,6 +17,7 @@ Canvas {
     property real minimum: 0
     property real maximum: 1
     property bool diamonds: true
+    property bool markersOnly: false
     property bool highlighted: false
 
     readonly property real visibleStart: Math.max(clipOffset, viewportLeft)
@@ -29,6 +30,32 @@ Canvas {
         ctx.reset()
         const values = surface.points
         if (values.length === 0) return
+        if (surface.markersOnly) {
+            // Draw frame positions, not a misleading scalar transform curve.
+            // Keep marks below the clip title and coalesce zoomed-out marks
+            // landing on the same device-independent pixel.
+            const py = 21
+            const radius = surface.highlighted ? 4 : 3
+            let previousColumn = -1
+            ctx.fillStyle = surface.lineColor
+            ctx.strokeStyle = "rgba(16,20,27,0.75)"
+            ctx.lineWidth = 1
+            for (let i = 0; i < values.length; ++i) {
+                const px = values[i] * surface.pixelsPerFrame - surface.x
+                if (!Number.isFinite(px) || px < 0 || px >= width) continue
+                const column = Math.floor(px)
+                if (column === previousColumn) continue
+                previousColumn = column
+                ctx.beginPath()
+                ctx.moveTo(px - radius, py)
+                ctx.lineTo(px + radius, py)
+                ctx.lineTo(px, py + radius + 1)
+                ctx.closePath()
+                ctx.fill()
+                ctx.stroke()
+            }
+            return
+        }
         const pointX = p => p.frame * surface.pixelsPerFrame - surface.x
         const pointY = p => height - 5 - ((p[surface.valueField] - surface.minimum) / Math.max(0.000001, surface.maximum - surface.minimum)) * (height - 25)
         ctx.strokeStyle = surface.lineColor
@@ -60,6 +87,7 @@ Canvas {
     onMaximumChanged: requestPaint()
     onValueFieldChanged: requestPaint()
     onDiamondsChanged: requestPaint()
+    onMarkersOnlyChanged: requestPaint()
     onWidthChanged: requestPaint()
     onHeightChanged: requestPaint()
     onXChanged: requestPaint()

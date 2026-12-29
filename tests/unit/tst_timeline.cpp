@@ -89,6 +89,33 @@ class TimelineTest : public QObject
     Q_OBJECT
 
 private slots:
+    void rejectsExtremeTrimPositionsBeforeComputingOffsets()
+    {
+        Timeline t = makeTimeline();
+        const Id clipId = QStringLiteral("trim-target");
+        const auto sources = testSources();
+        QVERIFY(t.insertClip(QStringLiteral("v1"), makeClip(clipId, kVideoAsset, 20, 50, 80),
+                             sources));
+        const Timeline before = t;
+        for (const FrameCount invalid : {std::numeric_limits<FrameCount>::min(),
+                                         FrameCount{-1}, kMaxTimelineFrames + 1,
+                                         std::numeric_limits<FrameCount>::max()}) {
+            const Status start = t.trimClipStart(clipId, invalid, sources);
+            QVERIFY(!start);
+            QCOMPARE(start.error().code, ErrorCode::OutOfRange);
+            QVERIFY(t == before);
+
+            const Status end = t.trimClipEnd(clipId, invalid, sources);
+            QVERIFY(!end);
+            QCOMPARE(end.error().code, ErrorCode::OutOfRange);
+            QVERIFY(t == before);
+        }
+        QVERIFY(t.trimClipStart(clipId, 0, sources));
+        QCOMPARE(t.clip(clipId)->sourceIn, FrameCount{30});
+        QVERIFY(t.trimClipEnd(clipId, 80, sources));
+        QCOMPARE(t.clip(clipId)->duration, FrameCount{80});
+    }
+
     void insertedTracksRejectInvalidNamesAndIds()
     {
         Timeline timeline = timelineWithCut();

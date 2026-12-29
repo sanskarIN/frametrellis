@@ -4318,6 +4318,65 @@ private slots:
         QVERIFY(m_app->timeline()->moveClip(stillId, track(1).id, 0));
     }
 
+    void clickingAnUndoneTrimKeepsRedo_data()
+    {
+        QTest::addColumn<bool>("leftEdge");
+        QTest::newRow("start") << true;
+        QTest::newRow("end") << false;
+    }
+
+    void clickingAnUndoneTrimKeepsRedo()
+    {
+        QFETCH(bool, leftEdge);
+        auto* const project = m_app->project();
+        auto* const timeline = m_app->timeline();
+        const Project before = project->project();
+        QVERIFY(!track(0).clips.empty());
+        const Clip clip = track(0).clips.front();
+        const auto edgeOf = [leftEdge](QQuickItem* item) {
+            const qreal x = leftEdge ? 2 : item->width() - 2;
+            return item->mapToScene(QPointF(x, item->height() / 2)).toPoint();
+        };
+        QQuickItem* item = clipItem(clip.id);
+        QVERIFY(item);
+        QVERIFY(item->width() > 18);
+        const QPoint edge = edgeOf(item);
+        const int delta = qRound(20 * timeline->pixelsPerFrame());
+        const bool snapping = timeline->snapping();
+        timeline->setSnapping(false);
+        drag(edge, edge + QPoint(leftEdge ? delta : -delta, 0));
+        timeline->setSnapping(snapping);
+        const Project trimmed = project->project();
+        const Clip* trimmedClip = trimmed.timeline().clip(clip.id);
+        QVERIFY(trimmedClip);
+        QVERIFY(trimmedClip->duration < clip.duration);
+        QCOMPARE(leftEdge ? trimmedClip->end() : trimmedClip->start,
+                 leftEdge ? clip.end() : clip.start);
+
+        project->undo();
+        QCOMPARE(project->project(), before);
+        QVERIFY(project->canRedo());
+        const QString redoText = project->redoText();
+        const QString undoText = project->undoText();
+        const bool modified = project->isModified();
+        item = clipItem(clip.id);
+        QVERIFY(item);
+        QVERIFY(item->width() > 18);
+        timeline->clearSelection();
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, edgeOf(item));
+        QCOMPARE(timeline->selection(), QStringList{clip.id});
+
+        QCOMPARE(project->project(), before);
+        QCOMPARE(project->undoText(), undoText);
+        QCOMPARE(project->isModified(), modified);
+        QCOMPARE(project->redoText(), redoText);
+        QVERIFY(project->canRedo());
+        project->redo();
+        QCOMPARE(project->project(), trimmed);
+        project->undo();
+        QCOMPARE(project->project(), before);
+    }
+
     void trimmingTheRightEdge()
     {
         const Clip clip = track(0).clips.front();

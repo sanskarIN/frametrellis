@@ -101,6 +101,82 @@ private slots:
         QVERIFY(QFile::remove(renamed + QStringLiteral(".json")));
     }
 
+    void recoveringRenamedSnapshotPreservesDistinctCanonicalSnapshot_data()
+    {
+        QTest::addColumn<bool>("hasBody");
+        QTest::newRow("body-and-metadata") << true;
+        QTest::newRow("metadata-only") << false;
+    }
+
+
+    void recoveringRenamedSnapshotPreservesDistinctCanonicalSnapshot()
+    {
+        QFETCH(bool, hasBody);
+        const Project older = Project::createNew(QStringLiteral("Earlier crash snapshot"), {});
+        Project latest = older;
+        latest.setName(QStringLiteral("Selected crash snapshot"));
+        const QString autosaveDir = ui::ProjectController::autosaveDirectory();
+        QVERIFY(QDir().mkpath(autosaveDir));
+        const QDir directory(autosaveDir);
+        const QString canonical = directory.filePath(older.id() + QStringLiteral(".ftproj"));
+        const QString renamed = directory.filePath(older.id() + QStringLiteral("-renamed.ftproj"));
+        const QString metadata = canonical + QStringLiteral(".json");
+        const QByteArray metadataBytes = R"({"name":"Earlier backup metadata"})";
+        if (hasBody) {
+            QVERIFY(project_format::saveToFile(older, canonical));
+        }
+        QVERIFY(project_format::saveToFile(latest, renamed));
+        const auto bytesAt = [](const QString& path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+        };
+        const QByteArray earlierBytes = bytesAt(canonical);
+        const QByteArray selectedBytes = bytesAt(renamed);
+        QCOMPARE(earlierBytes.isEmpty(), !hasBody);
+        QVERIFY(!selectedBytes.isEmpty());
+        if (hasBody) {
+            QFile file(canonical);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::currentDateTimeUtc().addSecs(-120),
+                                     QFileDevice::FileModificationTime));
+        }
+        {
+            QFile file(metadata);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(metadataBytes), metadataBytes.size());
+        }
+
+        ui::ProjectController controller;
+        QCOMPARE(controller.recovery().value(QStringLiteral("autosavePath")).toString(), renamed);
+        QVERIFY(controller.recoverAutosave());
+        QCOMPARE(controller.name(), latest.name());
+        QCOMPARE(bytesAt(canonical), earlierBytes);
+        QCOMPARE(bytesAt(metadata), metadataBytes);
+        QCOMPARE(bytesAt(renamed), selectedBytes);
+
+        const QStringList generated =
+            directory.entryList({older.id() + QStringLiteral("-recovered-*.ftproj")}, QDir::Files);
+        QCOMPARE(generated.size(), 1);
+        const QString privateCopy = directory.filePath(generated.first());
+        QVERIFY(controller.renameProject(QStringLiteral("Subsequent recovery edit")));
+        controller.autosave();
+        const auto updated = project_format::loadFromFile(privateCopy);
+        QVERIFY(updated);
+        QCOMPARE(updated->name(), QStringLiteral("Subsequent recovery edit"));
+        QVERIFY(controller.saveAs(m_dir.filePath(QStringLiteral("rescued-edit.ftproj"))));
+        QVERIFY(!QFileInfo::exists(privateCopy));
+        QVERIFY(!QFileInfo::exists(privateCopy + QStringLiteral(".json")));
+        QCOMPARE(bytesAt(canonical), earlierBytes);
+        QCOMPARE(bytesAt(metadata), metadataBytes);
+        QCOMPARE(bytesAt(renamed), selectedBytes);
+        QCOMPARE(QFileInfo::exists(canonical), hasBody);
+        if (hasBody) {
+            QVERIFY(QFile::remove(canonical));
+        }
+        QVERIFY(QFile::remove(metadata));
+        QVERIFY(QFile::remove(renamed));
+    }
+
     void renamedBackupKeepsOriginalPathAfterSuccessfulRecovery()
     {
         const Project lostEdit = Project::createNew(QStringLiteral("Recover location"), {});

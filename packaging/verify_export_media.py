@@ -260,6 +260,7 @@ def verify(
     decode_timeout_seconds: int = 60,
     *, color_profile: str | None = None,
     bt709_chart: bool = False,
+    expected_frames: int | None = None,
 ) -> list[str]:
     problems: list[str] = []
     if bt709_chart and color_profile != "bt709-limited":
@@ -287,12 +288,14 @@ def verify(
     if decoded is None:
         problems.append("FFprobe did not report a valid decoded video frame count")
     else:
-        expected_frames = fps * Fraction(str(duration))
-        # A CFR export can round its last fractional frame boundary.
-        if abs(Fraction(decoded) - expected_frames) > 2:
+        expected = fps * Fraction(str(duration)) if expected_frames is None else expected_frames
+        # Duration-only checks allow the existing container and encoder rounding.
+        # Known export ranges can require their exact decoded frame count.
+        tolerance_frames = 2 if expected_frames is None else 0
+        if abs(decoded - expected) > tolerance_frames:
             problems.append(
                 f"decoded video frame count {decoded}; expected "
-                f"{expected_frames} frames at {fps} FPS over {duration:g} s"
+                f"{expected} frames at {fps} FPS over {duration:g} s"
             )
 
     # Independently decode all video packets with FFmpeg and -xerror, catching
@@ -333,6 +336,10 @@ def main() -> int:
     parser.add_argument("--width", type=int, default=640)
     parser.add_argument("--height", type=int, default=360)
     parser.add_argument("--duration", type=float, default=2.0, help="seconds")
+    parser.add_argument(
+        "--expected-frames", type=int,
+        help="require this exact decoded video frame count for a known export range",
+    )
     parser.add_argument("--min-mean-dbfs", type=float, default=-60.0)
     parser.add_argument(
         "--decode-timeout-seconds", type=int, default=60,
@@ -354,6 +361,8 @@ def main() -> int:
             "--bt709-chart requires --color-profile bt709-limited and supported dimensions"
         )
     fps = parse_rate(args.fps)
+    if args.expected_frames is not None and args.expected_frames <= 0:
+        parser.error("--expected-frames must be positive")
     if fps is None or args.width <= 0 or args.height <= 0 or (
         not math.isfinite(args.duration) or args.duration <= 0
     ) or not math.isfinite(args.min_mean_dbfs) or not 10 <= args.decode_timeout_seconds <= 7200:
@@ -364,7 +373,7 @@ def main() -> int:
         problems = verify(
             args.media, fps, args.width, args.height, args.duration, args.min_mean_dbfs,
             args.decode_timeout_seconds, color_profile=args.color_profile,
-            bt709_chart=args.bt709_chart,
+            bt709_chart=args.bt709_chart, expected_frames=args.expected_frames,
         )
     except RuntimeError as exc:
         problems = [str(exc)]

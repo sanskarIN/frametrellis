@@ -205,6 +205,55 @@ class IndependentExportVerifierTests(unittest.TestCase):
                 self.assertTrue(any("decoded video frame count 10" in p for p in problems))
                 self.assertEqual(run.call_count, 3)
 
+    def test_single_frame_requires_exact_decoded_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp) / "single-frame.mp4"
+            media.write_bytes(b"x" * 2048)
+            for frames in (1, 2):
+                with self.subTest(frames=frames):
+                    info = synthetic_probe()
+                    info["format"]["duration"] = "0.08"
+                    for stream in info["streams"]:
+                        stream["duration"] = "0.08"
+                    info["streams"][0]["nb_read_frames"] = str(frames)
+                    reports = [
+                        subprocess.CompletedProcess([], 0, stdout=json.dumps(info), stderr=""),
+                        subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+                        subprocess.CompletedProcess([], 0, stdout="", stderr="mean_volume: -18 dB"),
+                    ]
+                    with mock.patch.object(checker, "run_command", side_effect=reports):
+                        problems = checker.verify(
+                            media, Fraction(25), 640, 360, 0.04, -60, expected_frames=1,
+                        )
+                    if frames == 1:
+                        self.assertEqual(problems, [])
+                    else:
+                        self.assertTrue(
+                            any("decoded video frame count 2" in p for p in problems), problems,
+                        )
+
+    def test_exact_count_overrides_duration_tolerance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp) / "range.mp4"
+            media.write_bytes(b"x" * 2048)
+            info = synthetic_probe()
+            for stream in info["streams"]:
+                stream["duration"] = "2.04"
+            info["streams"][0]["nb_read_frames"] = "51"
+            reports = [
+                subprocess.CompletedProcess([], 0, stdout=json.dumps(info), stderr=""),
+                subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+                subprocess.CompletedProcess([], 0, stdout="", stderr="mean_volume: -18 dB"),
+            ]
+            with mock.patch.object(checker, "run_command", side_effect=reports):
+                problems = checker.verify(
+                    media, Fraction(25), 640, 360, 2.02, -60, expected_frames=50,
+                )
+            self.assertTrue(
+                any("decoded video frame count 51; expected 50 frames" in p for p in problems),
+                problems,
+            )
+
     def test_missing_decoded_frame_count_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             media = Path(tmp) / "uncounted.mp4"

@@ -211,14 +211,38 @@ jobs:
           fi
           "$scanner" --version
       - name: Install native development dependencies
+        env:
+          FT_MACOS_ARCH: ${{ matrix.arch }}
         run: |
-          brew install cmake ninja pkg-config qt mlt ffmpeg sdl2
+          set -euo pipefail
+          qt_formulas=(qt)
+          if [[ "$FT_MACOS_ARCH" == x64 ]]; then
+            # Homebrew's umbrella Qt includes WebEngine and other modules
+            # the editor does not use. Intel runners may build them from source.
+            # Keep Core/Gui/Concurrent/Test, QML/Quick/Controls and SVG.
+            qt_formulas=(qtbase qtdeclarative qtsvg)
+          fi
+          brew install cmake ninja pkg-config "${qt_formulas[@]}" mlt ffmpeg sdl2
           cmake --version
-          brew list --versions qt mlt sdl2
+          brew list --versions "${qt_formulas[@]}" mlt ffmpeg sdl2
       - name: Configure native macOS application bundle
+        env:
+          FT_MACOS_ARCH: ${{ matrix.arch }}
         run: |
-          cmake --preset macos \
-            -DCMAKE_PREFIX_PATH="$(brew --prefix qt);$(brew --prefix mlt)"
+          set -euo pipefail
+          mlt_prefix="$(brew --prefix mlt)"
+          if [[ "$FT_MACOS_ARCH" == x64 ]]; then
+            qtbase="$(brew --prefix qtbase)"
+            qtdeclarative="$(brew --prefix qtdeclarative)"
+            qtsvg="$(brew --prefix qtsvg)"
+            cmake --preset macos \
+              -DQt6_ROOT="$qtbase" \
+              -DQT_ADDITIONAL_PACKAGES_PREFIX_PATH="$qtdeclarative;$qtsvg" \
+              -DCMAKE_PREFIX_PATH="$qtbase;$qtdeclarative;$qtsvg;$mlt_prefix"
+          else
+            cmake --preset macos \
+              -DCMAKE_PREFIX_PATH="$(brew --prefix qt);$mlt_prefix"
+          fi
       - name: Build GUI bundle and render helper
         run: cmake --build --preset macos --parallel 3
       - name: Assert helper is inside app bundle

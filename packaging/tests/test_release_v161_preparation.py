@@ -16,6 +16,7 @@ PREPARE = ROOT / ".github" / "workflows" / "release.yml"
 LEGACY = ROOT / ".github" / "workflows" / "release-assets.yml"
 APPROVAL = "PREPARE-v1.6.1-WINDOWS-X64-SOURCE-BUILDS"
 APPROVAL_162 = "PREPARE-v1.6.2-WINDOWS-X64-SOURCE-BUILDS"
+APPROVAL_163 = "PREPARE-v1.6.3-WINDOWS-X64-SOURCE-BUILDS"
 SHA = "a" * 40
 OTHER = "b" * 40
 
@@ -104,6 +105,42 @@ class V162PreparationTests(unittest.TestCase):
         self.assertNotIn(APPROVAL_162, notes)
 
 
+class V163PreparationTests(unittest.TestCase):
+    def test_scope_requires_exact_stable_version_and_approval(self):
+        flag = "--v163-source-build-assets"
+        phrase = "--v163-preparation-approval"
+        good = (flag, phrase, APPROVAL_163)
+        run = version_cli("v1.6.3", "1.6.3", good)
+        run.check_returncode()
+        self.assertIn("prerelease=false", run.stdout.splitlines())
+        self.assertIn("tag=v1.6.3", run.stdout.splitlines())
+        for tag, project, flags in (
+            ("v1.6.3", "1.6.3", (flag,)),
+            ("v1.6.3", "1.6.3", (flag, phrase, APPROVAL_162)),
+            ("v1.6.3", "1.6.3", (flag, phrase, APPROVAL_163 + " ")),
+            ("v1.6.3", "1.6.3", (phrase, APPROVAL_163)),
+            ("v1.6.3", "1.6.3", ("--windows-only-assets",)),
+            ("v1.6.3-rc.1", "1.6.3", good),
+            ("v1.6.1", "1.6.1", good),
+            ("v1.6.3", "1.6.1", good),
+        ):
+            with self.subTest(tag=tag, project=project, flags=flags):
+                run = version_cli(tag, project, flags)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stdout, "")
+
+    def test_offline_preparation_cannot_auto_attach(self):
+        prepare = PREPARE.read_text(encoding="utf-8")
+        self.assertNotIn("contents: write", prepare)
+        self.assertNotIn("gh release ", prepare)
+        self.assertNotIn("git push", prepare)
+        self.assertIn("env.RELEASE_VERSION == '1.6.3'", prepare)
+        self.assertIn("tag_name != 'v1.6.3'", LEGACY.read_text(encoding="utf-8"))
+        notes = (ROOT / "docs/releases/v1.6.3.md").read_text(encoding="utf-8")
+        self.assertNotIn("OWNER-APPROVED", notes)
+        self.assertNotIn(APPROVAL_163, notes)
+
+
 @unittest.skipUnless(os.name == "posix" and shutil.which("bash") and shutil.which("jq"),
                      "requires Ubuntu-style Actions shell and jq")
 class V161PreparationShellTests(unittest.TestCase):
@@ -162,6 +199,8 @@ class V161PreparationShellTests(unittest.TestCase):
                 V161_PREPARATION_APPROVAL="",
                 V162_SOURCE_SHA="",
                 V162_PREPARATION_APPROVAL="",
+                V163_SOURCE_SHA="",
+                V163_PREPARATION_APPROVAL="",
                 MOCK_HEAD=SHA,
                 MOCK_MAIN=SHA,
                 MOCK_PROTECTION="true",
@@ -231,6 +270,34 @@ class V162PreparationShellTests(V161PreparationShellTests):
                 run, output = self.run_shell(notes=notes)
                 self.assertNotEqual(run.returncode, 0)
                 self.assertEqual(output, "")
+
+
+class V163PreparationShellTests(V162PreparationShellTests):
+    version = "1.6.3"
+    source_input = "V163_SOURCE_SHA"
+    approval_input = "V163_PREPARATION_APPROVAL"
+    approval = APPROVAL_163
+
+    def run_shell(self, overrides=None, notes=None):
+        if notes is None:
+            notes = "# FrameTrellis 1.6.3\n\nReviewed notes for test fixture.\n"
+        return super().run_shell(overrides, notes)
+
+    def test_current_draft_notes_block_candidate(self):
+        notes = (ROOT / "docs/releases/v1.6.3.md").read_text(encoding="utf-8")
+        run, output = self.run_shell(notes=notes)
+        self.assertIn("DRAFT", notes)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("DRAFT / NOT RELEASED", run.stderr + run.stdout)
+        self.assertEqual(output, "")
+
+    def test_v162_inputs_do_not_authorize_v163(self):
+        run, output = self.run_shell({
+            self.source_input: "", self.approval_input: "",
+            "V162_SOURCE_SHA": SHA, "V162_PREPARATION_APPROVAL": APPROVAL_162,
+        })
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(output, "")
 
 
 if __name__ == "__main__":

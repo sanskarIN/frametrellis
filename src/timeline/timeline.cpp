@@ -686,6 +686,10 @@ Status Timeline::trimClipStart(const Id& clipId, FrameCount newStart, const Sour
     if (const Status editable = checkEditable(t); !editable) {
         return editable;
     }
+    if (newStart < 0 || newStart > kMaxTimelineFrames) {
+        return makeError(ErrorCode::OutOfRange,
+                         QStringLiteral("The trim position is outside the timeline limits."));
+    }
     Clip trimmed = t.clips[static_cast<size_t>(location->clip)];
     const FrameCount delta = newStart - trimmed.start;
     trimmed.start = newStart;
@@ -721,6 +725,10 @@ Status Timeline::trimClipEnd(const Id& clipId, FrameCount newEnd, const SourceLo
     Track& t = m_tracks[static_cast<size_t>(location->track)];
     if (const Status editable = checkEditable(t); !editable) {
         return editable;
+    }
+    if (newEnd < 0 || newEnd > kMaxTimelineFrames) {
+        return makeError(ErrorCode::OutOfRange,
+                         QStringLiteral("The trim position is outside the timeline limits."));
     }
     Clip trimmed = t.clips[static_cast<size_t>(location->clip)];
     trimmed.duration = newEnd - trimmed.start;

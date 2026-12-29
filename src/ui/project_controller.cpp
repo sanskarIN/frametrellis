@@ -766,7 +766,23 @@ bool ProjectController::recoverAutosave()
     const QUuid session = QUuid::fromString(suffix);
     const bool isGeneratedAlternate = name.startsWith(alternatePrefix) && !session.isNull() &&
                                       session.toString(QUuid::WithoutBraces) == suffix;
-    adopt(std::move(document), true, isGeneratedAlternate ? autosaveFile : QString{});
+    QString activeRecoveryAutosave = isGeneratedAlternate ? autosaveFile : QString{};
+    if (activeRecoveryAutosave.isEmpty()) {
+        const QDir directory(autosaveDirectory());
+        const Id projectId = document->project().id();
+        const QString canonical = directory.filePath(projectId + QStringLiteral(".ftproj"));
+        const QFileInfo canonicalInfo(canonical);
+        const QFileInfo canonicalMetadata(canonical + QStringLiteral(".json"));
+        // The selected backup authorizes refreshing itself, not replacing a different
+        // snapshot with the same project ID. Publish new recovery edits separately.
+        if (autosaveKey(canonical) != autosaveKey(autosaveFile) &&
+            (canonicalInfo.isFile() || canonicalInfo.isSymLink() || canonicalMetadata.isFile() ||
+             canonicalMetadata.isSymLink())) {
+            activeRecoveryAutosave = directory.filePath(
+                projectId + QStringLiteral("-recovered-") + createId() + QStringLiteral(".ftproj"));
+        }
+    }
+    adopt(std::move(document), true, activeRecoveryAutosave);
     // A recovered document normally retains the same project ID and therefore the
     // *same* autosave path. Do not delete that file before the user saves: a second
     // crash immediately after recovery would otherwise lose the only backup.

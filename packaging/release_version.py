@@ -164,6 +164,19 @@ def require_v162_source_build_assets(release: ReleaseVersion, approval: str) -> 
         )
 
 
+V163_PREPARE_APPROVAL = "PREPARE-v1.6.3-WINDOWS-X64-SOURCE-BUILDS"
+
+
+def require_v163_source_build_assets(release: ReleaseVersion, approval: str) -> None:
+    """Check explicit version-specific Windows x64/source-build preparation only."""
+    if release.prerelease or release.tag != "v1.6.3":
+        raise ValueError("The five-file v1.6.3 preparation scope is valid only for stable v1.6.3.")
+    if approval != V163_PREPARE_APPROVAL:
+        raise ValueError(
+            "Explicit v1.6.3 Windows x64/source-build preparation approval is required."
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
@@ -222,6 +235,14 @@ def main() -> None:
         "--v162-preparation-approval",
         help="Exact owner preparation phrase; not permission to publish or attach assets.",
     )
+    policies.add_argument(
+        "--v163-source-build-assets", action="store_true",
+        help="Explicit five-file Windows + Linux/macOS source-build preparation for v1.6.3 only.",
+    )
+    parser.add_argument(
+        "--v163-preparation-approval",
+        help="Exact owner preparation phrase; not permission to publish or attach assets.",
+    )
     args = parser.parse_args()
     try:
         release = resolve_release_version(args.tag, args.project_version)
@@ -247,6 +268,10 @@ def main() -> None:
             require_v162_source_build_assets(release, args.v162_preparation_approval or "")
         elif args.v162_preparation_approval is not None:
             raise ValueError("--v162-preparation-approval requires --v162-source-build-assets.")
+        if args.v163_source_build_assets:
+            require_v163_source_build_assets(release, args.v163_preparation_approval or "")
+        elif args.v163_preparation_approval is not None:
+            raise ValueError("--v163-preparation-approval requires --v163-source-build-assets.")
     except ValueError as exc:
         parser.error(str(exc))
     print(f"tag={release.tag}")

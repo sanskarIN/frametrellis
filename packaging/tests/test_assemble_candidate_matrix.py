@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import io
 import json
 import sys
@@ -74,7 +75,7 @@ def create_stages(root: Path) -> dict[str, Path]:
     for platform in ("windows-x64", "linux-x86_64", "macos-arm64", "macos-x86_64"):
         directory = root / platform
         directory.mkdir()
-        (directory / "SOURCE_COMMIT.txt").write_text(COMMIT + "\n", encoding="ascii")
+        (directory / "SOURCE_COMMIT.txt").write_bytes((COMMIT + "\n").encode("ascii"))
         for filename in platform_names(VERSION, platform):
             (directory / filename).write_bytes(valid_payload(filename))
         stages[platform] = directory
@@ -90,7 +91,8 @@ class CandidateAssemblerTests(unittest.TestCase):
             appimage.chmod(0o755)
             out = root / "final"
             self.assertEqual(len(assemble(VERSION, COMMIT, stages, out)), 13)
-            self.assertTrue((out / appimage.name).stat().st_mode & 0o100)
+            if os.name != "nt":
+                self.assertTrue((out / appimage.name).stat().st_mode & 0o100)
             self.assertEqual(len(verify(out, VERSION)), 13)
             self.assertEqual(len(list(out.iterdir())), 14)
             self.assertFalse((out / "SOURCE_COMMIT.txt").exists())
@@ -129,9 +131,12 @@ class CandidateAssemblerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             stages = create_stages(root)
-            (stages["windows-x64"] / "SOURCE_COMMIT.txt").write_text(COMMIT, encoding="ascii")
-            with self.assertRaisesRegex(ValueError, "noncanonical"):
-                assemble(VERSION, COMMIT, stages, root / "final")
+            for ending in (b"", b"\r\n"):
+                with self.subTest(ending=ending):
+                    evidence = stages["windows-x64"] / "SOURCE_COMMIT.txt"
+                    evidence.write_bytes(COMMIT.encode("ascii") + ending)
+                    with self.assertRaisesRegex(ValueError, "noncanonical"):
+                        assemble(VERSION, COMMIT, stages, root / "final")
 
     def test_existing_candidate_is_never_overwritten(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -185,7 +190,12 @@ class CandidateAssemblerTests(unittest.TestCase):
             name = f"FrameTrellis-{VERSION}-linux-x86_64.AppImage"
             file = stages["linux-x86_64"] / name
             file.unlink()
-            file.symlink_to("SOURCE_COMMIT.txt")
+            try:
+                file.symlink_to("SOURCE_COMMIT.txt")
+            except OSError as exc:
+                if os.name == "nt" and exc.winerror == 1314:
+                    self.skipTest("This Windows runner lacks permission to create symlinks")
+                raise
             with self.assertRaisesRegex(ValueError, "Unsafe"):
                 assemble(VERSION, COMMIT, stages, root / "final")
 

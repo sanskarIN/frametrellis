@@ -66,6 +66,13 @@ python3 packaging/verify_export_media.py /path/to/self-test-export.mp4 \
   --fps 25 --width 640 --height 360 --duration 2
 \`\`\`
 
+For frame-accurate delivery checks, pass the known decoded frame count with
+`--expected-frames`. A one-frame export at 25 FPS uses
+`--fps 25 --duration 0.04 --expected-frames 1`. With only an expected
+duration, the verifier allows a two-frame tolerance for container and encoder
+rounding. The Windows package build uses exact counts to check a converted
+range and a one-frame cut, including H.264 picture and non-silent AAC audio.
+
 The native Linux and both native Mac CI jobs run this independent check after
 generating the sample project, as does the Windows package-building CI job.
 All three operating-system build paths also render the disposable project a

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import io
 import json
+import os
 import sys
 import tarfile
 import tempfile
@@ -107,10 +107,8 @@ class CandidateAssemblerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             stages = create_stages(root)
-            (stages["macos-x86_64"] / "SOURCE_COMMIT.txt").write_text(
-                "b" * 40 + "\n", encoding="ascii"
-            )
-            with self.assertRaisesRegex(ValueError, "mismatched"):
+            (stages["macos-x86_64"] / "SOURCE_COMMIT.txt").write_bytes(b"b" * 40 + b"\n")
+            with self.assertRaisesRegex(ValueError, "macos-x86_64.*mismatched"):
                 assemble(VERSION, COMMIT, stages, root / "final")
             self.assertFalse((root / "final").exists())
 
@@ -131,12 +129,14 @@ class CandidateAssemblerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             stages = create_stages(root)
-            for ending in (b"", b"\r\n"):
+            for ending in (b"", b"\r\n", b"\n\n"):
                 with self.subTest(ending=ending):
                     evidence = stages["windows-x64"] / "SOURCE_COMMIT.txt"
                     evidence.write_bytes(COMMIT.encode("ascii") + ending)
-                    with self.assertRaisesRegex(ValueError, "noncanonical"):
-                        assemble(VERSION, COMMIT, stages, root / "final")
+                    output = root / "final"
+                    with self.assertRaisesRegex(ValueError, "windows-x64.*noncanonical"):
+                        assemble(VERSION, COMMIT, stages, output)
+                    self.assertFalse(output.exists())
 
     def test_existing_candidate_is_never_overwritten(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -268,12 +268,22 @@ Rectangle {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         cursorShape: Qt.SizeHorCursor
-        property real candidate: clip.start
-        onPressed: mouse => { clip.pressSceneX = mapToItem(null, mouse.x, mouse.y).x; clip.app.timeline.select(clip.clipId, false) }
+        // An idle handle has no pending trim.
+        property real candidate: -1
+        onPressed: mouse => {
+            candidate = -1
+            clip.pressSceneX = mapToItem(null, mouse.x, mouse.y).x
+            clip.app.timeline.select(clip.clipId, false)
+        }
         onPositionChanged: mouse => {
             if (!pressed)
                 return
             const dx = mapToItem(null, mouse.x, mouse.y).x - clip.pressSceneX
+            if (dx === 0) {
+                candidate = -1
+                clip.timelinePanel.hideGhost()
+                return
+            }
             const earliest = clip.start - clip.sourceIn
             let frame = clip.app.timeline.snapFrame(clip.start + dx / clip.ppf, clip.clipId, clip.snapTolerance)
             frame = Math.max(Math.max(0, earliest), Math.min(frame, clip.start + clip.duration - 1))
@@ -282,11 +292,13 @@ Rectangle {
             clip.timelinePanel.showGhost(clip.trackId, frame, end - frame,
                                          clip.app.timeline.canPlace(clip.trackId, frame, end - frame, clip.clipId))
         }
-        onReleased: {
+        onReleased: mouse => {
             clip.timelinePanel.hideGhost()
-            if (candidate !== clip.start)
+            const moved = mapToItem(null, mouse.x, mouse.y).x !== clip.pressSceneX
+            if (moved && candidate >= 0 && candidate !== clip.start)
                 clip.app.timeline.trimStart(clip.clipId, candidate)
         }
+        onCanceled: clip.timelinePanel.hideGhost()
     }
 
     MouseArea {
@@ -297,12 +309,21 @@ Rectangle {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         cursorShape: Qt.SizeHorCursor
-        property real candidate: clip.start + clip.duration
-        onPressed: mouse => { clip.pressSceneX = mapToItem(null, mouse.x, mouse.y).x; clip.app.timeline.select(clip.clipId, false) }
+        property real candidate: -1
+        onPressed: mouse => {
+            candidate = -1
+            clip.pressSceneX = mapToItem(null, mouse.x, mouse.y).x
+            clip.app.timeline.select(clip.clipId, false)
+        }
         onPositionChanged: mouse => {
             if (!pressed)
                 return
             const dx = mapToItem(null, mouse.x, mouse.y).x - clip.pressSceneX
+            if (dx === 0) {
+                candidate = -1
+                clip.timelinePanel.hideGhost()
+                return
+            }
             const latest = clip.sourceLength >= 0 ? clip.start + clip.sourceLength - clip.sourceIn : Number.MAX_SAFE_INTEGER
             let frame = clip.app.timeline.snapFrame(clip.start + clip.duration + dx / clip.ppf, clip.clipId, clip.snapTolerance)
             frame = Math.min(latest, Math.max(frame, clip.start + 1))
@@ -310,11 +331,13 @@ Rectangle {
             clip.timelinePanel.showGhost(clip.trackId, clip.start, frame - clip.start,
                                          clip.app.timeline.canPlace(clip.trackId, clip.start, frame - clip.start, clip.clipId))
         }
-        onReleased: {
+        onReleased: mouse => {
             clip.timelinePanel.hideGhost()
-            if (candidate !== clip.start + clip.duration)
+            const moved = mapToItem(null, mouse.x, mouse.y).x !== clip.pressSceneX
+            if (moved && candidate >= 0 && candidate !== clip.start + clip.duration)
                 clip.app.timeline.trimEnd(clip.clipId, candidate)
         }
+        onCanceled: clip.timelinePanel.hideGhost()
     }
 
     Menu {

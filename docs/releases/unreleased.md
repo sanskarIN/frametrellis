@@ -3,6 +3,11 @@
 **Latest stable: [FrameTrellis v1.5.3](https://github.com/sanskarIN/frametrellis/releases/tag/v1.5.3), published on 26 November 2026.**
 All five Windows x64 files are attached; Linux/macOS remain source builds.
 
+## Unreleased timeline fixes
+
+- Clicking a clip trim handle after undo leaves the clip and redo history intact.
+  Returning a trim drag to its starting position also leaves the clip unchanged.
+
 ## Post-v1.5.3 development — v1.5.4 maintenance candidate
 
 - Merged: protect valid saved projects from invalid probe metadata (#342).

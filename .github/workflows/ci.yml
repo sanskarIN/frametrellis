@@ -46,7 +46,10 @@ jobs:
       - name: Lint with ruff
         run: pipx run ruff==0.16.8 check
       - name: Check Linux/macOS packaging shell syntax
-        run: bash -n packaging/linux/*.sh packaging/macos/*.sh
+        run: |
+          for script in packaging/linux/*.sh packaging/macos/*.sh; do
+            bash -n "$script" || exit 1
+          done
       - name: Unit tests
         run: python3 -m unittest discover -s packaging/tests -v
 

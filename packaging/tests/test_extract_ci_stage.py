@@ -2,6 +2,7 @@
 """Offline tests for strict extraction of full production GitHub Actions stages."""
 from __future__ import annotations
 
+import stat
 import sys
 import tempfile
 import unittest
@@ -40,7 +41,8 @@ class ProductionStageExtractionTests(unittest.TestCase):
             self.assertEqual(set(result), {name for name, _ in entries()})
             self.assertEqual(file.read_bytes(), original)
             self.assertFalse((root / "stage" / "INCOMPLETE-DO-NOT-PUBLISH").exists())
-            self.assertEqual((root / "stage" / "SOURCE_COMMIT.txt").read_text(), SHA + "\n")
+            self.assertEqual((root / "stage" / "SOURCE_COMMIT.txt").read_bytes(),
+                             SHA.encode("ascii") + b"\n")
 
     def test_mismatched_source_rejected_before_output_creation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -51,6 +53,37 @@ class ProductionStageExtractionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "source commit"):
                 unpack(file, root / "stage", VERSION, PLATFORM, SHA)
             self.assertFalse((root / "stage").exists())
+
+    def test_noncanonical_source_marker_is_rejected_before_output_creation(self):
+        for ending in (b"", b"\r\n", b"\n\n"):
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                data = [(name, SHA.encode("ascii") + ending
+                         if name == "SOURCE_COMMIT.txt" else content)
+                        for name, content in entries()]
+                file = archive_file(root / "release.zip", data)
+                output = root / "stage"
+                with self.assertRaisesRegex(ValueError, "source commit"):
+                    unpack(file, output, VERSION, PLATFORM, SHA)
+                self.assertFalse(output.exists())
+
+    def test_archive_symlink_is_rejected_without_host_symlink_privileges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            file = root / "release.zip"
+            with zipfile.ZipFile(file, "w") as archive:
+                for name, content in entries():
+                    if name.endswith(".AppImage"):
+                        link = zipfile.ZipInfo(name)
+                        link.create_system = 3  # Unix metadata encoded in the ZIP.
+                        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                        archive.writestr(link, "SOURCE_COMMIT.txt")
+                    else:
+                        archive.writestr(name, content)
+            output = root / "stage"
+            with self.assertRaisesRegex(ValueError, "Unsafe stage ZIP member"):
+                unpack(file, output, VERSION, PLATFORM, SHA)
+            self.assertFalse(output.exists())
 
     def test_missing_extra_and_traversal_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

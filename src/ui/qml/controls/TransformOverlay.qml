@@ -16,18 +16,37 @@ Item {
     property string mode: ""
     property point pressPoint
     property var initial: ({x: 0, y: 0, scale: 1, rotation: 0})
+    property real previousRotationAngle: 0
+    property real dragRotation: 0
+    property bool hasRotationAngle: false
 
     function bounded(value, low, high) { return Math.max(low, Math.min(high, value)) }
+    function pointerRotationAngle(point, cx, cy) {
+        const dx = point.x - cx
+        const dy = point.y - cy
+        if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) < 1)
+            return NaN
+        return Math.atan2(dy, dx)
+    }
     function beginDrag(kind, area, mouse) {
         app.timeline.endEdit()
         initial = {x: automation.x, y: automation.y, scale: automation.scale, rotation: automation.rotation}
         pressPoint = area.mapToItem(overlay, mouse.x, mouse.y)
         editToken = token
+        hasRotationAngle = false
+        if (kind === "rotate") {
+            dragRotation = initial.rotation
+            const angle = pointerRotationAngle(pressPoint, (0.5 + initial.x) * width,
+                                               (0.5 + initial.y) * height)
+            hasRotationAngle = Number.isFinite(angle)
+            if (hasRotationAngle) previousRotationAngle = angle
+        }
         mode = kind
     }
     function finishDrag() {
         if (mode.length > 0) app.timeline.endEdit()
         mode = ""
+        hasRotationAngle = false
     }
     function updateDrag(area, mouse) {
         if (mode.length === 0 || editToken !== token || !(automation.canEdit || false)) {
@@ -49,12 +68,25 @@ Item {
             if (before < 1) return
             scale *= Math.hypot(point.x - cx, point.y - cy) / before
         } else if (mode === "rotate") {
-            const before = Math.atan2(pressPoint.y - cy, pressPoint.x - cx)
-            const after = Math.atan2(point.y - cy, point.x - cx)
-            let delta = (after - before) * 180 / Math.PI
+            const angle = pointerRotationAngle(point, cx, cy)
+            if (!Number.isFinite(angle)) {
+                // At the centre or across a bad sample the turning direction is unknown.
+                hasRotationAngle = false
+                return
+            }
+            if (!hasRotationAngle) {
+                previousRotationAngle = angle
+                hasRotationAngle = true
+                return
+            }
+            // Unwrap adjacent samples, not the displacement from the original press.
+            let delta = (angle - previousRotationAngle) * 180 / Math.PI
+            previousRotationAngle = angle
             if (delta > 180) delta -= 360
             if (delta < -180) delta += 360
-            rotation += delta
+            rotation = bounded(dragRotation + delta, -3600, 3600)
+            if (rotation === dragRotation) return
+            dragRotation = rotation
         }
         app.timeline.setTransformAtPlayhead(bounded(x, -4, 4), bounded(y, -4, 4),
                                              bounded(scale, 0.01, 10), bounded(rotation, -3600, 3600))

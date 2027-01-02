@@ -3501,6 +3501,45 @@ private slots:
                 0.55);
         m_app->project()->undo();
         QCOMPARE(m_app->project()->project().timeline(), beforeScale);
+        // Sample a continuous real mouse drag on both sides of the atan2 seam.
+        // Absence of wrapping also matters after one full turn.
+        for (const int direction : {1, -1})
+        {
+            const Timeline beforeTurn = m_app->project()->project().timeline();
+            const QPoint pivot = centreOf(move);
+            const QPoint handle = centreOf(rotate);
+            const QPoint arm = handle - pivot;
+            QVERIFY(!arm.isNull());
+            const double initialRotation =
+                m_app->timeline()->transformAutomation().value(QStringLiteral("rotation")).toDouble();
+            QTest::mousePress(m_window, Qt::LeftButton, Qt::NoModifier, handle);
+            QPoint pointer = handle;
+            QList<double> checkpoints;
+            for (int step = 1; step <= 14; ++step)
+            {
+                const double radians = direction * step * std::acos(-1.0) / 6.0;
+                pointer = pivot + QPoint(qRound(arm.x() * std::cos(radians) -
+                                               arm.y() * std::sin(radians)),
+                                         qRound(arm.x() * std::sin(radians) +
+                                               arm.y() * std::cos(radians)));
+                QTest::mouseMove(m_window, pointer, 10);
+                if (step == 7 || step == 12 || step == 14)
+                {
+                    checkpoints.append(m_app->timeline()->transformAutomation()
+                                           .value(QStringLiteral("rotation")).toDouble() -
+                                       initialRotation);
+                }
+            }
+            QTest::mouseRelease(m_window, Qt::LeftButton, Qt::NoModifier, pointer);
+            QTest::qWait(50);
+            QCOMPARE(checkpoints.size(), 3);
+            const QList<double> expected{210.0, 360.0, 420.0};
+            for (qsizetype i = 0; i < checkpoints.size(); ++i)
+                QVERIFY2(std::abs(checkpoints[i] - direction * expected[i]) < 8.0,
+                         qPrintable(QString::number(checkpoints[i])));
+            m_app->project()->undo();
+            QCOMPARE(m_app->project()->project().timeline(), beforeTurn);
+        }
         const Timeline beforeRotate = m_app->project()->project().timeline();
         const QPoint rotationCentre = centreOf(move);
         const QPoint fromRotation = centreOf(rotate);

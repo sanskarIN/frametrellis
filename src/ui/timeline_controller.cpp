@@ -8,6 +8,7 @@
 #include "engine/mlt_runtime.h"
 #include "project/edl_export.h"
 #include "project/marker_chapters.h"
+#include "timeline/keyframe_hold_plan.h"
 #include "ui/media_bin_model.h"
 #include "ui/playback_controller.h"
 #include "ui/project_controller.h"
@@ -18,6 +19,8 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <memory>
+#include <utility>
 
 namespace ft::ui {
 
@@ -28,6 +31,47 @@ constexpr int kStillSeconds = 5;
 bool validTimelineFrame(double frame)
 {
     return std::isfinite(frame) && frame >= 0.0 && frame <= static_cast<double>(kMaxTimelineFrames);
+}
+
+template <typename Keyframe>
+const Keyframe* previousVisibleKeyframeToCopy(const std::vector<Keyframe>& points, const Clip& clip,
+                                              FrameCount sourceFrame, std::size_t limit)
+{
+    if (points.size() >= limit || sourceFrame < clip.sourceIn || sourceFrame >= clip.sourceOut()) {
+        return nullptr;
+    }
+    const auto target = std::lower_bound(
+        points.begin(), points.end(), sourceFrame,
+        [](const Keyframe& point, FrameCount frame) { return point.sourceFrame < frame; });
+    if (target == points.begin() ||
+        (target != points.end() && target->sourceFrame == sourceFrame)) {
+        return nullptr;
+    }
+    const auto previous = std::prev(target);
+    return previous->sourceFrame >= clip.sourceIn ? &*previous : nullptr;
+}
+
+auto transformHoldPlan(const Clip& clip, FrameCount sourceFrame)
+{
+    const auto& points = clip.transformKeyframes;
+    auto plan = planVisibleKeyframeHold(points, clip.sourceIn, clip.sourceOut(), sourceFrame,
+                                        kMaxTransformKeyframes);
+    // An already flat segment needs no extra authored keyframe. This also
+    // makes a second click on an already baked hold a no-op.
+    if (plan && points[plan->leftIndex].value == points[plan->leftIndex + 1].value) {
+        plan.reset();
+    }
+    return plan;
+}
+
+bool executeIsolatedKeyframeCopy(ProjectController* project, std::unique_ptr<EditCommand> edit)
+{
+    // The typed setters normally merge slider gestures at the same frame.
+    // A discrete copy or authored hold needs a separate step on either side.
+    project->document()->breakMerge();
+    const bool success = project->execute(std::move(edit));
+    project->document()->breakMerge();
+    return success;
 }
 } // namespace
 
@@ -1954,7 +1998,9 @@ QVariantMap TimelineController::audioAutomation() const
 {
     const Clip* clip = singleSelectedClip();
     if (!clip) {
-        return {{QStringLiteral("available"), false}, {QStringLiteral("count"), 0}};
+        return {{QStringLiteral("available"), false},
+                {QStringLiteral("canCopyPrevious"), false},
+                {QStringLiteral("count"), 0}};
     }
     const Track* track = project().timeline().trackOfClip(clip->id);
     const MediaAsset* asset = project().asset(clip->assetId);
@@ -1977,9 +2023,13 @@ QVariantMap TimelineController::audioAutomation() const
         hasPrevious = hasPrevious || timelineFrame < frame;
         hasNext = hasNext || timelineFrame > frame;
     }
+    const bool canEdit =
+        available && track && !track->locked && clip->contains(frame) && !m_playback->playing();
     return {{QStringLiteral("available"), available},
-            {QStringLiteral("canEdit"), available && track && !track->locked &&
-                                            clip->contains(frame) && !m_playback->playing()},
+            {QStringLiteral("canEdit"), canEdit},
+            {QStringLiteral("canCopyPrevious"),
+             canEdit && previousVisibleKeyframeToCopy(clip->audioKeyframes, *clip, sourceFrame,
+                                                      kMaxAudioKeyframes)},
             {QStringLiteral("atKeyframe"), atKeyframe},
             {QStringLiteral("count"), static_cast<int>(clip->audioKeyframes.size())},
             {QStringLiteral("visibleCount"), visibleCount},
@@ -2006,6 +2056,22 @@ bool TimelineController::setAudioKeyframeAtPlayhead(double decibels)
         }
     }
     return m_project->execute(edits::setAudioKeyframe(clip->id, sourceFrame, decibels));
+}
+
+bool TimelineController::copyPreviousAudioKeyframeToPlayhead()
+{
+    const Clip* clip = singleSelectedClip();
+    if (!clip || !audioAutomation().value(QStringLiteral("canCopyPrevious")).toBool()) {
+        return false;
+    }
+    const FrameCount sourceFrame = clip->sourceIn + m_playback->positionFrames() - clip->start;
+    const auto* previous =
+        previousVisibleKeyframeToCopy(clip->audioKeyframes, *clip, sourceFrame, kMaxAudioKeyframes);
+    if (!previous) {
+        return false;
+    }
+    return executeIsolatedKeyframeCopy(
+        m_project, edits::setAudioKeyframe(clip->id, sourceFrame, previous->decibels));
 }
 
 bool TimelineController::removeAudioKeyframeAtPlayhead()
@@ -2070,7 +2136,9 @@ QVariantMap TimelineController::opacityAutomation() const
 {
     const Clip* clip = singleSelectedClip();
     if (!clip) {
-        return {{QStringLiteral("available"), false}, {QStringLiteral("count"), 0}};
+        return {{QStringLiteral("available"), false},
+                {QStringLiteral("canCopyPrevious"), false},
+                {QStringLiteral("count"), 0}};
     }
     const Track* track = project().timeline().trackOfClip(clip->id);
     const MediaAsset* asset = project().asset(clip->assetId);
@@ -2094,9 +2162,13 @@ QVariantMap TimelineController::opacityAutomation() const
         hasPrevious = hasPrevious || timelineFrame < frame;
         hasNext = hasNext || timelineFrame > frame;
     }
+    const bool canEdit =
+        available && track && !track->locked && clip->contains(frame) && !m_playback->playing();
     return {{QStringLiteral("available"), available},
-            {QStringLiteral("canEdit"), available && track && !track->locked &&
-                                            clip->contains(frame) && !m_playback->playing()},
+            {QStringLiteral("canEdit"), canEdit},
+            {QStringLiteral("canCopyPrevious"),
+             canEdit && previousVisibleKeyframeToCopy(clip->opacityKeyframes, *clip, sourceFrame,
+                                                      kMaxOpacityKeyframes)},
             {QStringLiteral("atKeyframe"), atKeyframe},
             {QStringLiteral("count"), static_cast<int>(clip->opacityKeyframes.size())},
             {QStringLiteral("visibleCount"), visibleCount},
@@ -2124,6 +2196,22 @@ bool TimelineController::setOpacityKeyframeAtPlayhead(double opacity)
         }
     }
     return m_project->execute(edits::setOpacityKeyframe(clip->id, sourceFrame, opacity));
+}
+
+bool TimelineController::copyPreviousOpacityKeyframeToPlayhead()
+{
+    const Clip* clip = singleSelectedClip();
+    if (!clip || !opacityAutomation().value(QStringLiteral("canCopyPrevious")).toBool()) {
+        return false;
+    }
+    const FrameCount sourceFrame = clip->sourceIn + m_playback->positionFrames() - clip->start;
+    const auto* previous = previousVisibleKeyframeToCopy(clip->opacityKeyframes, *clip, sourceFrame,
+                                                         kMaxOpacityKeyframes);
+    if (!previous) {
+        return false;
+    }
+    return executeIsolatedKeyframeCopy(
+        m_project, edits::setOpacityKeyframe(clip->id, sourceFrame, previous->opacity));
 }
 
 bool TimelineController::removeOpacityKeyframeAtPlayhead()
@@ -2189,7 +2277,10 @@ QVariantMap TimelineController::transformAutomation() const
 {
     const Clip* clip = singleSelectedClip();
     if (!clip) {
-        return {{QStringLiteral("available"), false}, {QStringLiteral("count"), 0}};
+        return {{QStringLiteral("available"), false},
+                {QStringLiteral("canCopyPrevious"), false},
+                {QStringLiteral("canHoldSegment"), false},
+                {QStringLiteral("count"), 0}};
     }
     const Track* track = project().timeline().trackOfClip(clip->id);
     const MediaAsset* asset = project().asset(clip->assetId);
@@ -2214,11 +2305,16 @@ QVariantMap TimelineController::transformAutomation() const
         hasNext = hasNext || timelineFrame > frame;
     }
     const VideoTransform value = transformKeyframeValue(clip->transformKeyframes, sourceFrame);
+    const bool canEdit =
+        available && track && !track->locked && clip->contains(frame) && !m_playback->playing();
     return {{QStringLiteral("clipId"), clip->id},
             {QStringLiteral("sourceFrame"), static_cast<double>(sourceFrame)},
             {QStringLiteral("available"), available},
-            {QStringLiteral("canEdit"), available && track && !track->locked &&
-                                            clip->contains(frame) && !m_playback->playing()},
+            {QStringLiteral("canEdit"), canEdit},
+            {QStringLiteral("canCopyPrevious"),
+             canEdit && previousVisibleKeyframeToCopy(clip->transformKeyframes, *clip, sourceFrame,
+                                                      kMaxTransformKeyframes)},
+            {QStringLiteral("canHoldSegment"), canEdit && transformHoldPlan(*clip, sourceFrame)},
             {QStringLiteral("atKeyframe"), atKeyframe},
             {QStringLiteral("count"), static_cast<int>(clip->transformKeyframes.size())},
             {QStringLiteral("visibleCount"), visibleCount},
@@ -2282,6 +2378,40 @@ bool TimelineController::addTransformKeyframeAtPlayhead()
                                current.value(QStringLiteral("rotation")).toDouble());
     m_project->document()->breakMerge();
     return added;
+}
+
+bool TimelineController::copyPreviousTransformKeyframeToPlayhead()
+{
+    const Clip* clip = singleSelectedClip();
+    if (!clip || !transformAutomation().value(QStringLiteral("canCopyPrevious")).toBool()) {
+        return false;
+    }
+    const FrameCount sourceFrame = clip->sourceIn + m_playback->positionFrames() - clip->start;
+    const auto* previous = previousVisibleKeyframeToCopy(clip->transformKeyframes, *clip,
+                                                         sourceFrame, kMaxTransformKeyframes);
+    if (!previous) {
+        return false;
+    }
+    return executeIsolatedKeyframeCopy(
+        m_project, edits::setTransformKeyframe(clip->id, sourceFrame, previous->value));
+}
+
+bool TimelineController::holdTransformSegmentAtPlayhead()
+{
+    const Clip* clip = singleSelectedClip();
+    if (!clip || !transformAutomation().value(QStringLiteral("canHoldSegment")).toBool()) {
+        return false;
+    }
+    const FrameCount sourceFrame = clip->sourceIn + m_playback->positionFrames() - clip->start;
+    const auto plan = transformHoldPlan(*clip, sourceFrame);
+    if (!plan) {
+        return false;
+    }
+    // Author exactly one real point on the last frame of the left value.
+    // The existing interpolation and right-hand key remain untouched.
+    return executeIsolatedKeyframeCopy(
+        m_project, edits::setTransformKeyframe(clip->id, plan->anchorFrame,
+                                               clip->transformKeyframes[plan->leftIndex].value));
 }
 
 bool TimelineController::removeTransformKeyframeAtPlayhead()

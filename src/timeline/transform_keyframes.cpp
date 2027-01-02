@@ -51,7 +51,7 @@ VideoTransform transformKeyframeValue(const std::vector<TransformKeyframe>& poin
     const auto right = std::lower_bound(
         points.begin(), points.end(), sourceFrame,
         [](const TransformKeyframe& point, FrameCount frame) { return point.sourceFrame < frame; });
-    if (right == points.begin()) {
+    if (right == points.begin() || (right != points.end() && right->sourceFrame == sourceFrame)) {
         return right->value;
     }
     if (right == points.end()) {

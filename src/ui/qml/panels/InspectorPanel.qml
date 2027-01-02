@@ -26,6 +26,56 @@ PanelFrame {
         app.timeline.setClipProperty(clip.clipId, name, value)
     }
 
+    component CopyPreviousPointControl: ColumnLayout {
+        id: copyControl
+
+        required property string buttonName
+        required property string actionName
+        required property var automation
+        required property bool trackLocked
+        signal copyRequested()
+
+        Layout.fillWidth: true
+        spacing: 2
+
+        readonly property bool canCopy: automation.canCopyPrevious || false
+        readonly property string copyDescription: qsTr("Copy values from the previous point in this trim. The playhead must be on an empty frame.")
+        readonly property string unavailableReason: {
+            if (trackLocked)
+                return qsTr("Unlock the track to copy a point.")
+            if (!(automation.available || false))
+                return qsTr("Keyframe editing is unavailable for this clip.")
+            if (!(automation.canEdit || false))
+                return qsTr("Pause with the playhead inside this clip to copy a point.")
+            if (automation.atKeyframe || false)
+                return qsTr("The playhead is already on a point.")
+            if (!(automation.hasPrevious || false))
+                return qsTr("No earlier point in this trim.")
+            return qsTr("Unable to copy a point at this playhead.")
+        }
+
+        FtButton {
+            objectName: copyControl.buttonName
+            text: qsTr("Copy previous point")
+            Layout.fillWidth: true
+            enabled: copyControl.canCopy
+            hoverEnabled: true
+            Accessible.name: copyControl.actionName
+            Accessible.description: copyControl.canCopy ? copyControl.copyDescription : copyControl.unavailableReason
+            ToolTip.visible: hovered && enabled
+            ToolTip.text: copyControl.copyDescription
+            onClicked: copyControl.copyRequested()
+        }
+        Text {
+            visible: !copyControl.canCopy
+            text: copyControl.unavailableReason
+            color: Theme.textMuted
+            font.pixelSize: Theme.fontSizeSmall
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+        }
+    }
+
     ScrollView {
         id: scroll
         objectName: "inspectorScroll"
@@ -382,6 +432,13 @@ PanelFrame {
                         onClicked: panel.app.timeline.nextAudioKeyframe()
                     }
                 }
+                CopyPreviousPointControl {
+                    buttonName: "copyPreviousAudioKeyframe"
+                    actionName: qsTr("Copy previous volume keyframe to playhead")
+                    automation: panel.automation
+                    trackLocked: panel.clip.locked || false
+                    onCopyRequested: panel.app.timeline.copyPreviousAudioKeyframeToPlayhead()
+                }
                 FtButton {
                     objectName: "clearAudioKeyframes"
                     text: qsTr("Clear all volume points")
@@ -539,6 +596,43 @@ PanelFrame {
                         onClicked: panel.app.timeline.nextTransformKeyframe()
                     }
                 }
+                CopyPreviousPointControl {
+                    buttonName: "copyPreviousTransformKeyframe"
+                    actionName: qsTr("Copy previous transform keyframe to playhead")
+                    automation: panel.transformAutomation
+                    trackLocked: panel.clip.locked || false
+                    onCopyRequested: panel.app.timeline.copyPreviousTransformKeyframeToPlayhead()
+                }
+                FtButton {
+                    id: holdTransformButton
+                    objectName: "holdTransformSegment"
+                    text: qsTr("Hold to next point")
+                    Layout.fillWidth: true
+                    enabled: panel.transformAutomation.canHoldSegment || false
+                    hoverEnabled: true
+                    readonly property string actionTip: qsTr("Hold the starting transform until the next point. Adds one point just before it without changing existing points.")
+                    readonly property string unavailableReason: {
+                        if (panel.clip.locked)
+                            return qsTr("Unlock the track to hold a segment.")
+                        if (!(panel.transformAutomation.available || false))
+                            return qsTr("Transform editing is unavailable for this clip.")
+                        if (!(panel.transformAutomation.canEdit || false))
+                            return qsTr("Pause with the playhead inside this clip to hold a segment.")
+                        return qsTr("A hold needs two consecutive visible points with a frame between them.")
+                    }
+                    Accessible.description: enabled ? actionTip : unavailableReason
+                    ToolTip.visible: hovered && enabled
+                    ToolTip.text: actionTip
+                    onClicked: panel.app.timeline.holdTransformSegmentAtPlayhead()
+                }
+                Text {
+                    visible: (panel.transformAutomation.canEdit || false) && !holdTransformButton.enabled
+                    text: holdTransformButton.unavailableReason
+                    color: Theme.textMuted
+                    font.pixelSize: Theme.fontSizeSmall
+                    wrapMode: Text.WordWrap
+                    Layout.fillWidth: true
+                }
                 FtButton {
                     objectName: "clearTransformKeyframes"
                     text: qsTr("Reset all transforms")
@@ -635,6 +729,13 @@ PanelFrame {
                         enabled: panel.opacityAutomation.hasNext || false
                         onClicked: panel.app.timeline.nextOpacityKeyframe()
                     }
+                }
+                CopyPreviousPointControl {
+                    buttonName: "copyPreviousOpacityKeyframe"
+                    actionName: qsTr("Copy previous opacity keyframe to playhead")
+                    automation: panel.opacityAutomation
+                    trackLocked: panel.clip.locked || false
+                    onCopyRequested: panel.app.timeline.copyPreviousOpacityKeyframeToPlayhead()
                 }
                 FtButton {
                     objectName: "clearOpacityKeyframes"

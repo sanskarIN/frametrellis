@@ -104,6 +104,55 @@ private:
         return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
     }
 
+    void clickInspectorAutomationButton(const QString& name)
+    {
+        const auto findButton = [&] { return findItem(m_window->contentItem(), name); };
+        QTRY_VERIFY2(findButton(), qPrintable(QStringLiteral("Missing Inspector button: ") + name));
+        QQuickItem* button = findButton();
+        QTRY_VERIFY2(button->isVisible(),
+                     qPrintable(QStringLiteral("Hidden Inspector button: ") + name));
+        QTRY_VERIFY2(button->isEnabled(),
+                     qPrintable(QStringLiteral("Disabled Inspector button: ") + name));
+
+        QQuickItem* scroll = findItem(m_window->contentItem(), QStringLiteral("inspectorScroll"));
+        QVERIFY2(scroll, "Missing Inspector ScrollView");
+        QQuickItem* viewport =
+            qobject_cast<QQuickItem*>(scroll->property("contentItem").value<QObject*>());
+        QVERIFY2(viewport, "Missing Inspector content Flickable");
+        QTRY_VERIFY2(viewport->height() > 0 && button->width() > 0 && button->height() > 0,
+                     qPrintable(QStringLiteral("Unlaid Inspector button: ") + name));
+
+        const auto centreInViewport = [&] {
+            return button->mapToItem(viewport, QPointF(button->width() / 2, button->height() / 2));
+        };
+        const qreal previousY = viewport->property("contentY").toReal();
+        const auto restore = qScopeGuard([&] { viewport->setProperty("contentY", previousY); });
+        const qreal originY = viewport->property("originY").toReal();
+        const qreal maximumY =
+            originY +
+            std::max<qreal>(0, viewport->property("contentHeight").toReal() - viewport->height());
+        const qreal centredY = previousY + centreInViewport().y() - viewport->height() / 2;
+        QVERIFY2(viewport->setProperty("contentY", std::clamp(centredY, originY, maximumY)),
+                 "Could not scroll the Inspector content Flickable");
+
+        const auto canClick = [&] {
+            const auto inViewport = centreInViewport();
+            return button->isVisible() && button->isEnabled() && button->window() == m_window &&
+                   QRectF(0, 0, viewport->width(), viewport->height()).contains(inViewport) &&
+                   QRect(QPoint(), m_window->size()).contains(centreOf(button));
+        };
+        QTRY_VERIFY2(
+            canClick(),
+            qPrintable(QStringLiteral("Inspector button did not scroll into view: ") + name));
+        QSignalSpy clicks(button, SIGNAL(clicked()));
+        QVERIFY2(clicks.isValid(),
+                 qPrintable(QStringLiteral("Missing button click signal: ") + name));
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centreOf(button));
+        QTRY_VERIFY2(
+            clicks.size() == 1,
+            qPrintable(QStringLiteral("Inspector mouse click was not received once: ") + name));
+    }
+
     void drag(QPoint from, QPoint to)
     {
         QTest::mousePress(m_window, Qt::LeftButton, Qt::NoModifier, from);
@@ -3865,6 +3914,319 @@ private slots:
         QCOMPARE(m_app->project()->project().timeline(), initial);
         m_app->timeline()->clearSelection();
         flick->setProperty("contentY", 0);
+    }
+
+    void previousVisibleKeyframesCopyExactValuesAndUndoAlone()
+    {
+        auto* timeline = m_app->timeline();
+        auto* project = m_app->project();
+        auto* playback = m_app->playback();
+        playback->pause();
+        const Timeline initial = project->project().timeline();
+        const Clip original = track(0).clips.front();
+        const Id trackId = track(0).id;
+        QVERIFY(original.duration > 40);
+        QVERIFY(original.audioKeyframes.empty() && original.opacityKeyframes.empty() &&
+                original.transformKeyframes.empty());
+        const auto restore = qScopeGuard([&] {
+            playback->pause();
+            for (int i = 0; i < 24 && project->project().timeline() != initial; ++i) {
+                project->undo();
+            }
+            timeline->clearSelection();
+        });
+        timeline->select(original.id, false);
+        const auto seek = [&](FrameCount offset) {
+            playback->seek(static_cast<double>(original.start + offset));
+        };
+        const auto canCopy = [&](bool expected) {
+            const auto key = QStringLiteral("canCopyPrevious");
+            return timeline->audioAutomation().value(key).toBool() == expected &&
+                   timeline->opacityAutomation().value(key).toBool() == expected &&
+                   timeline->transformAutomation().value(key).toBool() == expected;
+        };
+        const auto verifyRefused = [&] {
+            const Timeline snapshot = project->project().timeline();
+            const QString undo = project->undoText();
+            QVERIFY(canCopy(false));
+            QVERIFY(!timeline->copyPreviousAudioKeyframeToPlayhead());
+            QVERIFY(!timeline->copyPreviousOpacityKeyframeToPlayhead());
+            QVERIFY(!timeline->copyPreviousTransformKeyframeToPlayhead());
+            QCOMPARE(project->project().timeline(), snapshot);
+            QCOMPARE(project->undoText(), undo);
+        };
+        const auto insertPoints = [&](FrameCount offset, double decibels, double opacity,
+                                      const VideoTransform& transform) {
+            seek(offset);
+            QVERIFY(timeline->setAudioKeyframeAtPlayhead(decibels));
+            QVERIFY(timeline->setOpacityKeyframeAtPlayhead(opacity));
+            QVERIFY(timeline->setTransformAtPlayhead(transform.x, transform.y, transform.scale,
+                                                     transform.rotation));
+            timeline->endEdit();
+        };
+
+        const VideoTransform hidden{-0.4, 0.3, 0.7, -42.0};
+        const VideoTransform previous{0.125, -0.25, 1.5, 45.0};
+        const VideoTransform next{-0.25, 0.25, 2.0, 135.0};
+        insertPoints(5, -42.0, 0.0, hidden);
+        insertPoints(30, -3.0, 1.0, next);
+        seek(10);
+        QVERIFY(timeline->trimSelectionToPlayhead(false));
+        QCOMPARE(project->project().timeline().clip(original.id)->sourceIn,
+                 original.sourceIn + FrameCount{10});
+        seek(20);
+        verifyRefused(); // The previously recorded point is now outside the trim.
+
+        insertPoints(15, -18.0, 0.25, previous);
+        seek(20); // An empty frame between two different values, not interpolation.
+        QVERIFY(canCopy(true));
+        QVERIFY(timeline->audioAutomation().value(QStringLiteral("decibels")).toDouble() != -18.0);
+        QVERIFY(timeline->opacityAutomation().value(QStringLiteral("opacity")).toDouble() != 0.25);
+        const Timeline beforeCopy = project->project().timeline();
+        QVERIFY(timeline->setTrackFlag(trackId, QStringLiteral("locked"), true));
+        verifyRefused();
+        project->undo();
+        QCOMPARE(project->project().timeline(), beforeCopy);
+        playback->play();
+        QTRY_VERIFY(playback->playing());
+        verifyRefused();
+        playback->pause();
+        QTRY_VERIFY(!playback->playing());
+        seek(20);
+        QTRY_VERIFY(canCopy(true));
+
+        const FrameCount target = original.sourceIn + 20;
+        clickInspectorAutomationButton(QStringLiteral("copyPreviousAudioKeyframe"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const Timeline audioCopy = project->project().timeline();
+        const Clip* audioClip = audioCopy.clip(original.id);
+        QCOMPARE(audioClip->audioKeyframes.size(), size_t{4});
+        QCOMPARE(audioClip->audioKeyframes[2], (AudioKeyframe{target, -18.0}));
+        QCOMPARE(audioClip->opacityKeyframes, beforeCopy.clip(original.id)->opacityKeyframes);
+        QCOMPARE(audioClip->transformKeyframes, beforeCopy.clip(original.id)->transformKeyframes);
+        QVERIFY(timeline->setAudioKeyframeAtPlayhead(-10.0));
+        timeline->endEdit();
+        project->undo();
+        QCOMPARE(project->project().timeline(), audioCopy);
+
+        clickInspectorAutomationButton(QStringLiteral("copyPreviousOpacityKeyframe"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const Timeline opacityCopy = project->project().timeline();
+        const Clip* opacityClip = opacityCopy.clip(original.id);
+        QCOMPARE(opacityClip->opacityKeyframes.size(), size_t{4});
+        QCOMPARE(opacityClip->opacityKeyframes[2], (OpacityKeyframe{target, 0.25}));
+        QCOMPARE(opacityClip->audioKeyframes, audioClip->audioKeyframes);
+        QCOMPARE(opacityClip->transformKeyframes, audioClip->transformKeyframes);
+        QVERIFY(timeline->setOpacityKeyframeAtPlayhead(0.75));
+        timeline->endEdit();
+        project->undo();
+        QCOMPARE(project->project().timeline(), opacityCopy);
+
+        clickInspectorAutomationButton(QStringLiteral("copyPreviousTransformKeyframe"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const Timeline allCopied = project->project().timeline();
+        const Clip* copied = allCopied.clip(original.id);
+        QCOMPARE(copied->transformKeyframes.size(), size_t{4});
+        QCOMPARE(copied->transformKeyframes[2], (TransformKeyframe{target, previous}));
+        QCOMPARE(copied->opacityKeyframes, opacityClip->opacityKeyframes);
+        QCOMPARE(copied->audioKeyframes, opacityClip->audioKeyframes);
+        QCOMPARE(playback->positionFrames(), original.start + FrameCount{20});
+        verifyRefused(); // A populated playhead is never overwritten.
+
+        QVERIFY(timeline->setTransformComponent(QStringLiteral("x"), 0.5));
+        QVERIFY(timeline->setTransformComponent(QStringLiteral("x"), 0.75));
+        timeline->endEdit();
+        project->undo(); // The following drag may merge with itself, not the copy.
+        QCOMPARE(project->project().timeline(), allCopied);
+        project->undo();
+        QCOMPARE(project->project().timeline(), opacityCopy);
+        project->undo();
+        QCOMPARE(project->project().timeline(), audioCopy);
+        project->undo();
+        QCOMPARE(project->project().timeline(), beforeCopy);
+        project->redo();
+        project->redo();
+        project->redo();
+        QCOMPARE(project->project().timeline(), allCopied);
+        seek(original.duration);
+        verifyRefused(); // Past the inclusive visible source range.
+        timeline->clearSelection();
+        verifyRefused();
+    }
+
+    void previousKeyframeCopyRefusesFullCurves()
+    {
+        auto* timeline = m_app->timeline();
+        auto* project = m_app->project();
+        m_app->playback()->pause();
+        const Timeline initial = project->project().timeline();
+        const auto restore = qScopeGuard([&] {
+            if (project->project().timeline() != initial) {
+                project->undo();
+            }
+            timeline->clearSelection();
+        });
+        Clip fixture = track(0).clips.front();
+        fixture.id = createId();
+        fixture.start = initial.duration() + 8;
+        QVERIFY(fixture.duration > 2);
+        fixture.audioKeyframes.clear();
+        fixture.opacityKeyframes.clear();
+        fixture.transformKeyframes.clear();
+        // Every curve has a real prior point at the trim start, a free frame
+        // immediately after it, and the remaining points at even source frames.
+        for (int i = 0; i < kMaxAudioKeyframes; ++i)
+            fixture.audioKeyframes.push_back({fixture.sourceIn + i * FrameCount{2}, -12.0});
+        for (int i = 0; i < kMaxOpacityKeyframes; ++i)
+            fixture.opacityKeyframes.push_back({fixture.sourceIn + i * FrameCount{2}, 0.5});
+        for (int i = 0; i < kMaxTransformKeyframes; ++i) {
+            const VideoTransform value{(i % 2) ? 0.25 : 0.0, 0.0, 1.0, 0.0};
+            fixture.transformKeyframes.push_back({fixture.sourceIn + i * FrameCount{2}, value});
+        }
+        QVERIFY(project->execute(edits::addClip(track(0).id, fixture)));
+        timeline->select(fixture.id, false);
+        m_app->playback()->seek(static_cast<double>(fixture.start + 1));
+        for (const auto& automation : {timeline->audioAutomation(), timeline->opacityAutomation(),
+                                       timeline->transformAutomation()}) {
+            QVERIFY(automation.value(QStringLiteral("canEdit")).toBool());
+            QVERIFY(automation.value(QStringLiteral("hasPrevious")).toBool());
+            QVERIFY(!automation.value(QStringLiteral("atKeyframe")).toBool());
+            QVERIFY(!automation.value(QStringLiteral("canCopyPrevious")).toBool());
+        }
+        QVERIFY(!timeline->transformAutomation().value(QStringLiteral("canHoldSegment")).toBool());
+        const Timeline full = project->project().timeline();
+        const QString undo = project->undoText();
+        QVERIFY(!timeline->holdTransformSegmentAtPlayhead()); // Otherwise eligible two-frame gap.
+        QVERIFY(!timeline->copyPreviousAudioKeyframeToPlayhead());
+        QVERIFY(!timeline->copyPreviousOpacityKeyframeToPlayhead());
+        QVERIFY(!timeline->copyPreviousTransformKeyframeToPlayhead());
+        QCOMPARE(project->project().timeline(), full);
+        QCOMPARE(project->undoText(), undo);
+    }
+
+    void transformSegmentHoldAuthorsOneAnchorAndKeepsTheArrivalKey()
+    {
+        auto* timeline = m_app->timeline();
+        auto* project = m_app->project();
+        auto* playback = m_app->playback();
+        playback->pause();
+        const Timeline initial = project->project().timeline();
+        const Clip original = track(0).clips.front();
+        const Id trackId = track(0).id;
+        QVERIFY(original.duration > 40);
+        QVERIFY(original.transformKeyframes.empty());
+        const auto restore = qScopeGuard([&] {
+            playback->pause();
+            for (int i = 0; i < 24 && project->project().timeline() != initial; ++i) {
+                project->undo();
+            }
+            timeline->clearSelection();
+        });
+        timeline->select(original.id, false);
+        const auto seek = [&](FrameCount offset) {
+            playback->seek(static_cast<double>(original.start + offset));
+        };
+        const auto holdEnabled = [&] {
+            return timeline->transformAutomation().value(QStringLiteral("canHoldSegment")).toBool();
+        };
+        const auto verifyRefused = [&] {
+            const Timeline snapshot = project->project().timeline();
+            const QString undo = project->undoText();
+            QVERIFY(!holdEnabled());
+            QVERIFY(!timeline->holdTransformSegmentAtPlayhead());
+            QCOMPARE(project->project().timeline(), snapshot);
+            QCOMPARE(project->undoText(), undo);
+        };
+        const auto setTransform = [&](FrameCount offset, const VideoTransform& value) {
+            seek(offset);
+            QVERIFY(
+                timeline->setTransformAtPlayhead(value.x, value.y, value.scale, value.rotation));
+            timeline->endEdit();
+        };
+
+        const VideoTransform hidden{-0.5, 0.375, 0.75, -15.0};
+        const VideoTransform left{0.125, -0.25, 1.5, 45.0};
+        const VideoTransform right{-0.25, 0.25, 2.0, 135.0};
+        setTransform(5, hidden);
+        setTransform(30, right);
+        seek(8);
+        QVERIFY(timeline->trimSelectionToPlayhead(false));
+        seek(20);
+        verifyRefused(); // The left endpoint is present in storage but trimmed out.
+
+        setTransform(10, left);
+        seek(12);
+        QVERIFY(timeline->setAudioKeyframeAtPlayhead(-9.0));
+        QVERIFY(timeline->setOpacityKeyframeAtPlayhead(0.5));
+        timeline->endEdit();
+        const Timeline before = project->project().timeline();
+        seek(25);
+        QVERIFY(timeline->trimSelectionToPlayhead(true));
+        seek(20);
+        verifyRefused(); // The next endpoint must also be visible.
+        project->undo();
+        QCOMPARE(project->project().timeline(), before);
+
+        seek(20);
+        QVERIFY(timeline->setTrackFlag(trackId, QStringLiteral("locked"), true));
+        verifyRefused();
+        project->undo();
+        QCOMPARE(project->project().timeline(), before);
+        playback->play();
+        QTRY_VERIFY(playback->playing());
+        verifyRefused();
+        playback->pause();
+        QTRY_VERIFY(!playback->playing());
+        seek(20);
+        QTRY_VERIFY(holdEnabled());
+        const auto source = [&](FrameCount offset) { return original.sourceIn + offset; };
+        const Clip* prior = before.clip(original.id);
+        QCOMPARE(prior->transformKeyframes.size(), size_t{3});
+        QVERIFY(transformKeyframeValue(prior->transformKeyframes, source(20)) != left);
+
+        QQuickItem* button =
+            findItem(m_window->contentItem(), QStringLiteral("holdTransformSegment"));
+        QVERIFY(button);
+        QTRY_VERIFY(button->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        const Timeline baked = project->project().timeline();
+        const Clip* result = baked.clip(original.id);
+        const auto& points = result->transformKeyframes;
+        QCOMPARE(points.size(), size_t{4});
+        QCOMPARE(points[0], prior->transformKeyframes[0]);
+        QCOMPARE(points[1], prior->transformKeyframes[1]);
+        QCOMPARE(points[2], (TransformKeyframe{source(29), left}));
+        QCOMPARE(points[3], prior->transformKeyframes[2]);
+        QCOMPARE(result->audioKeyframes, prior->audioKeyframes);
+        QCOMPARE(result->opacityKeyframes, prior->opacityKeyframes);
+        QCOMPARE(playback->positionFrames(), original.start + FrameCount{20});
+        for (FrameCount offset = 10; offset < 30; ++offset) {
+            QCOMPARE(transformKeyframeValue(points, source(offset)), left);
+        }
+        QCOMPARE(transformKeyframeValue(points, source(30)), right);
+        verifyRefused(); // The earlier visible segment is now flat.
+        seek(29);
+        verifyRefused(); // Adjacent points leave no frame for another anchor.
+        seek(30);
+        verifyRefused(); // No following visible key.
+
+        seek(29);
+        QVERIFY(timeline->setTransformComponent(QStringLiteral("x"), 0.75));
+        timeline->endEdit();
+        project->undo();
+        QCOMPARE(project->project().timeline(), baked);
+        project->undo();
+        QCOMPARE(project->project().timeline(), before);
+        project->redo();
+        QCOMPARE(project->project().timeline(), baked);
+        timeline->clearSelection();
+        verifyRefused();
     }
 
     void opacityKeyframesAlsoWorkForStillImages()

@@ -36,6 +36,9 @@ public:
     /// steps of a slider drag) are merged into a single undo step.
     [[nodiscard]] virtual QString mergeKey() const { return {}; }
     virtual bool mergeWith(EditCommand& /*next*/) { return false; }
+
+    // Only opted-in commands are discarded when a successful merge restores their input state.
+    [[nodiscard]] virtual bool isNetNoOpAfterMerge() const { return false; }
 };
 
 /// Generic command for timeline edits. It runs an edit function once, then records only the
@@ -53,6 +56,7 @@ public:
     ChangeSet undo(Project& project) override;
     [[nodiscard]] QString mergeKey() const override { return m_mergeKey; }
     bool mergeWith(EditCommand& next) override;
+    [[nodiscard]] bool isNetNoOpAfterMerge() const override;
 
 private:
     QString m_text;

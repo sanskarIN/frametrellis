@@ -76,6 +76,21 @@ class AudioKeyframeTest : public QObject
     Q_OBJECT
 
 private slots:
+    void exactFramesReturnAuthoredValues()
+    {
+        constexpr double first = -60.0;
+        constexpr double middle = 0.141592653589793;
+        constexpr double next = 12.0;
+        constexpr double last = -0.2718281828459045;
+        const std::vector<AudioKeyframe> points{{10, first}, {12, middle}, {14, next}, {16, last}};
+
+        QVERIFY(validateAudioKeyframes(points, kMaxTimelineFrames));
+        QVERIFY(audioKeyframeDecibels(points, 12) == middle);
+        QVERIFY(audioKeyframeDecibels(points, 16) == last);
+        QCOMPARE(audioKeyframeDecibels(points, 11), (first + middle) / 2.0);
+        QCOMPARE(audioKeyframeDecibels(points, 15), (next + last) / 2.0);
+    }
+
     void interpolationAndEndpointHold()
     {
         QCOMPARE(audioKeyframeDecibels({}, 20), 0.0);

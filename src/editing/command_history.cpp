@@ -42,6 +42,14 @@ Result<ChangeSet> CommandHistory::execute(std::unique_ptr<EditCommand> command, 
     if (!blocked && !key.isEmpty() && m_index > 0 && m_cleanIndex != m_index) {
         EditCommand& top = *m_commands[static_cast<size_t>(m_index - 1)];
         if (top.mergeKey() == key && top.mergeWith(*command)) {
+            if (top.isNetNoOpAfterMerge()) {
+                // The clean marker cannot be at the merged entry: that case does not merge.
+                // Keep today's ChangeSet to refresh the view, but remove the empty undo step.
+                m_commands.pop_back();
+                --m_index;
+                // A subsequent movement must not merge into an earlier same-key gesture.
+                m_mergeBlocked = true;
+            }
             return result;
         }
     }

@@ -82,6 +82,28 @@ class TransformKeyframeTest : public QObject
     Q_OBJECT
 
 private slots:
+    void exactFramesReturnAuthoredValues()
+    {
+        const VideoTransform first{4.0, -4.0, 10.0, -3600.0};
+        const VideoTransform middle{0.141592653589793, -0.2718281828459045, 0.01414213562373095,
+                                    720.0};
+        const VideoTransform next{-4.0, 4.0, 9.0, 0.0};
+        const VideoTransform last{-0.141592653589793, 0.2718281828459045, 0.02718281828459045,
+                                  720.0};
+        const std::vector<TransformKeyframe> points{
+            {10, first}, {12, middle}, {14, next}, {16, last}};
+
+        QVERIFY(validateTransformKeyframes(points, kMaxTimelineFrames));
+        QVERIFY(transformKeyframeValue(points, 12) == middle);
+        QVERIFY(transformKeyframeValue(points, 16) == last);
+        const auto beforeMiddle = transformKeyframeValue(points, 11);
+        const auto beforeLast = transformKeyframeValue(points, 15);
+        QCOMPARE(beforeMiddle.scale, (first.scale + middle.scale) / 2.0);
+        QCOMPARE(beforeLast.scale, (next.scale + last.scale) / 2.0);
+        QCOMPARE(beforeMiddle.rotation, -1440.0);
+        QCOMPARE(beforeLast.rotation, 360.0);
+    }
+
     void interpolationUsesCanvasCoordinatesAndUnwrappedDegrees()
     {
         QCOMPARE(transformKeyframeValue({}, 50), VideoTransform{});

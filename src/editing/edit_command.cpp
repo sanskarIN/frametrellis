@@ -107,6 +107,16 @@ bool TimelineCommand::mergeWith(EditCommand& next)
     return true;
 }
 
+bool TimelineCommand::isNetNoOpAfterMerge() const
+{
+    // Restrict this behavior to the two picture automation gestures. In particular,
+    // an identity-looking new keyframe still differs from having no keyframe at all.
+    return m_done && !m_structural &&
+           (m_mergeKey.startsWith(QLatin1String("opacity-keyframe:")) ||
+            m_mergeKey.startsWith(QLatin1String("transform-keyframe:"))) &&
+           m_before == m_after;
+}
+
 AddMediaCommand::AddMediaCommand(std::vector<MediaAsset> assets)
     : m_assets(std::move(assets))
 {}

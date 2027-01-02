@@ -43,6 +43,7 @@ public:
         AudioEnvelopeRole,
         OpacityEnvelopeRole,
         TransformPointCountRole,
+        TransformMarkerFramesRole,
     };
 
     explicit ClipListModel(QObject* parent = nullptr);

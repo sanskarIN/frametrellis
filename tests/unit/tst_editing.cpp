@@ -65,6 +65,88 @@ class EditingTest : public QObject
     Q_OBJECT
 
 private slots:
+    void pictureKeyframeGesturesThatReturnToTheirStartLeaveNoUndoEntry()
+    {
+        Fixture f;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const Id clip = QStringLiteral("picture-keyframe-noop");
+        QVERIFY(f.doc.execute(edits::addClip(f.v1, clipOf(QStringLiteral("m1"), 0, 60, clip))));
+        const auto opacity = [&](double value) {
+            return f.doc.execute(edits::setOpacityKeyframe(clip, 20, value));
+        };
+        const auto transform = [&](double x) {
+            return f.doc.execute(edits::setTransformKeyframe(clip, 35, {x, 0, 1, 0}));
+        };
+        QVERIFY(opacity(0.5));
+
+        // Inserting an identity keyframe changes the envelope even when the picture looks alike.
+        QVERIFY(transform(0));
+        QVERIFY(f.doc.project().timeline().clip(clip)->transformKeyframes.size() == 1);
+        QVERIFY(f.doc.undo());
+        QVERIFY(f.doc.project().timeline().clip(clip)->transformKeyframes.empty());
+        QVERIFY(f.doc.redo());
+
+        const QString file = dir.filePath(QStringLiteral("animation.ftproj"));
+        QVERIFY(f.doc.saveAs(file));
+        const Project saved = f.doc.project();
+        const auto reopened = ProjectDocument::load(file);
+        QVERIFY(reopened);
+        QCOMPARE((*reopened)->project().timeline(), saved.timeline());
+        const QString savedUndo = f.doc.undoText();
+        QVERIFY(opacity(0.75));
+        QVERIFY(f.doc.isModified());
+        QVERIFY(opacity(0.5));
+        QCOMPARE(f.doc.project(), saved);
+        QCOMPARE(f.doc.undoText(), savedUndo);
+        QVERIFY(!f.doc.isModified());
+        QVERIFY(!f.doc.canRedo());
+
+        // Returning to the start of a later gesture must not reopen an older merge.
+        QVERIFY(transform(0.25));
+        const Project priorGesture = f.doc.project();
+        f.doc.breakMerge();
+        QVERIFY(transform(0.75));
+        QVERIFY(transform(0.25));
+        QCOMPARE(f.doc.project(), priorGesture);
+        QVERIFY(f.doc.isModified());
+        QVERIFY(transform(0.5));
+        const Project laterGesture = f.doc.project();
+        QVERIFY(f.doc.undo());
+        QCOMPARE(f.doc.project(), priorGesture);
+        QVERIFY(f.doc.redo());
+        QCOMPARE(f.doc.project(), laterGesture);
+        QVERIFY(f.doc.undo());
+        QVERIFY(f.doc.undo());
+        QCOMPARE(f.doc.project(), saved);
+        QVERIFY(!f.doc.isModified());
+
+        // Saving midway is a merge boundary even without a separate gesture end.
+        QVERIFY(opacity(0.75));
+        QVERIFY(f.doc.save());
+        const Project savedMidGesture = f.doc.project();
+        QVERIFY(opacity(0.5));
+        QVERIFY(f.doc.isModified());
+        QVERIFY(opacity(0.75));
+        QCOMPARE(f.doc.project(), savedMidGesture);
+        QVERIFY(!f.doc.isModified());
+        QVERIFY(opacity(0.5));
+        QVERIFY(f.doc.undo());
+        QCOMPARE(f.doc.project(), savedMidGesture);
+        QVERIFY(!f.doc.isModified());
+        QVERIFY(f.doc.redo());
+        QVERIFY(f.doc.isModified());
+
+        // Other merged timeline command families keep their existing behavior.
+        const auto props = f.doc.project().timeline().clip(clip)->properties;
+        auto changedProps = props;
+        changedProps.gain = 0.75;
+        const QString gainEdit = QStringLiteral("Test static gain drag");
+        QVERIFY(f.doc.execute(edits::setClipProperties(clip, changedProps, gainEdit)));
+        QVERIFY(f.doc.execute(edits::setClipProperties(clip, props, gainEdit)));
+        QCOMPARE(f.doc.undoText(), gainEdit);
+    }
+
     void batchRelinkIsOneAtomicUndoableEditAndProtectsPartialFailures()
     {
         Fixture f;

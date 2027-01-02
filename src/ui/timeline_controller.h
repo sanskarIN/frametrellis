@@ -243,11 +243,15 @@ public:
 
     // Volume automation for the single selected clip; point edits require a paused playhead.
     Q_INVOKABLE bool setAudioKeyframeAtPlayhead(double decibels);
+    /// Copy the exact preceding visible point into an empty playhead frame.
+    /// A copy is an independent undo step, not part of a slider drag.
+    Q_INVOKABLE bool copyPreviousAudioKeyframeToPlayhead();
     Q_INVOKABLE bool removeAudioKeyframeAtPlayhead();
     Q_INVOKABLE bool clearSelectedAudioKeyframes();
     Q_INVOKABLE void previousAudioKeyframe();
     Q_INVOKABLE void nextAudioKeyframe();
     Q_INVOKABLE bool setOpacityKeyframeAtPlayhead(double opacity);
+    Q_INVOKABLE bool copyPreviousOpacityKeyframeToPlayhead();
     Q_INVOKABLE bool removeOpacityKeyframeAtPlayhead();
     Q_INVOKABLE bool clearSelectedOpacityKeyframes();
     Q_INVOKABLE void previousOpacityKeyframe();
@@ -255,6 +259,9 @@ public:
     Q_INVOKABLE bool setTransformAtPlayhead(double x, double y, double scale, double rotation);
     Q_INVOKABLE bool setTransformComponent(const QString& component, double value);
     Q_INVOKABLE bool addTransformKeyframeAtPlayhead();
+    Q_INVOKABLE bool copyPreviousTransformKeyframeToPlayhead();
+    /// Bake a visible segment as a frame-based hold by adding one authored point.
+    Q_INVOKABLE bool holdTransformSegmentAtPlayhead();
     Q_INVOKABLE bool removeTransformKeyframeAtPlayhead();
     Q_INVOKABLE bool clearSelectedTransformKeyframes();
     Q_INVOKABLE void previousTransformKeyframe();

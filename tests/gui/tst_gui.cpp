@@ -25,6 +25,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaType>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -3909,6 +3910,221 @@ private slots:
             findItem(m_window->contentItem(), QStringLiteral("monitorTransformOverlay"));
         QVERIFY(overlay && !overlay->isVisible());
         m_app->timeline()->setTransformHandlesVisible(false);
+    }
+
+    void authoredTransformKeyframeNavigatorJumpsOnlyOnActivation()
+    {
+        auto* timeline = m_app->timeline();
+        auto* project = m_app->project();
+        auto* playback = m_app->playback();
+        playback->pause();
+        const Timeline initial = project->project().timeline();
+        const Clip original = track(0).clips.front();
+        Clip probe = original;
+        probe.id = createId();
+        probe.start = std::max(initial.duration(), original.sourceIn) + 37;
+        probe.transformKeyframes.clear();
+        QVERIFY(probe.duration > 40);
+        const auto restore = qScopeGuard([&] {
+            playback->pause();
+            for (int i = 0; i < 16 && project->project().timeline() != initial; ++i) {
+                project->undo();
+            }
+            timeline->clearSelection();
+        });
+        QVERIFY(project->execute(edits::addClip(track(0).id, probe)));
+        timeline->select(probe.id, false);
+        const auto seek = [&](FrameCount offset) {
+            playback->seek(static_cast<double>(probe.start + offset));
+        };
+        const auto source = [&](FrameCount offset) {
+            return static_cast<double>(probe.sourceIn + offset);
+        };
+        // Two authored points survive, with one hidden on each side of the trim.
+        for (FrameCount offset : {5, 12, 20, 35}) {
+            seek(offset);
+            QVERIFY(timeline->setTransformAtPlayhead(0.25, 0.0, 1.0, static_cast<double>(offset)));
+            timeline->endEdit();
+        }
+        seek(8);
+        QVERIFY(timeline->trimSelectionToPlayhead(false));
+        seek(30);
+        QVERIFY(timeline->trimSelectionToPlayhead(true));
+        const Timeline trimmed = project->project().timeline();
+        const Clip* trim = trimmed.clip(probe.id);
+        QVERIFY(trim);
+        QCOMPARE(trim->start, probe.start + FrameCount{8});
+        QCOMPARE(trim->sourceIn, probe.sourceIn + FrameCount{8});
+        QCOMPARE(trim->sourceOut(), probe.sourceIn + FrameCount{30});
+        QVERIFY(trim->start != trim->sourceIn); // A raw source-frame seek cannot pass.
+        QCOMPARE(trim->transformKeyframes.size(), size_t{4});
+
+        const QVariantList entries = timeline->transformKeyframeStops();
+        QCOMPARE(entries.size(), qsizetype{2});
+        const FrameCount offsets[] = {12, 20};
+        for (qsizetype i = 0; i < entries.size(); ++i) {
+            const QVariantMap row = entries.at(i).toMap();
+            const FrameCount offset = offsets[i];
+            QCOMPARE(row.value(QStringLiteral("clipId")).toString(), probe.id);
+            QCOMPARE(row.value(QStringLiteral("sourceFrame")).typeId(), int(QMetaType::Double));
+            QCOMPARE(row.value(QStringLiteral("sourceFrame")).toDouble(), source(offset));
+            QCOMPARE(row.value(QStringLiteral("timelineFrame")).toDouble(),
+                     static_cast<double>(probe.start + offset));
+            QCOMPARE(
+                row.value(QStringLiteral("label")).toString(),
+                timecode::format(probe.start + offset, project->project().settings().frameRate));
+        }
+
+        seek(16);
+        const QString originalUndo = project->undoText();
+        const QString originalRedo = project->redoText();
+        const auto refuse = [&](const Id& clipId, double frame) {
+            const FrameCount at = playback->positionFrames();
+            QVERIFY(!timeline->seekToTransformKeyframe(clipId, frame));
+            QCOMPARE(playback->positionFrames(), at);
+        };
+        refuse(probe.id, source(5));
+        refuse(probe.id, source(35));
+        refuse(probe.id, source(17));
+        refuse(probe.id, source(12) + 0.5);
+        refuse(probe.id, -1.0);
+        refuse(probe.id, std::numeric_limits<double>::quiet_NaN());
+        refuse(probe.id, std::numeric_limits<double>::infinity());
+        refuse(probe.id, std::numeric_limits<double>::max());
+        refuse(createId(), source(12));
+        const QVariantMap first = entries.front().toMap();
+        QVERIFY(timeline->seekToTransformKeyframe(
+            first.value(QStringLiteral("clipId")).toString(),
+            first.value(QStringLiteral("sourceFrame")).toDouble()));
+        QTRY_COMPARE(playback->positionFrames(), probe.start + FrameCount{12});
+        QCOMPARE(project->project().timeline(), trimmed);
+        QCOMPARE(project->undoText(), originalUndo);
+        QCOMPARE(project->redoText(), originalRedo);
+
+        seek(16);
+        QVERIFY(timeline->setTrackFlag(track(0).id, QStringLiteral("locked"), true));
+        QVERIFY(timeline->transformKeyframeStops().isEmpty());
+        refuse(probe.id, source(12));
+        project->undo();
+        QCOMPARE(project->project().timeline(), trimmed);
+
+        timeline->clearSelection();
+        QVERIFY(timeline->transformKeyframeStops().isEmpty());
+        refuse(probe.id, source(12));
+        timeline->select(original.id, false);
+        refuse(probe.id, source(12)); // Old row identity may not navigate a new selection.
+        timeline->select(probe.id, false);
+        QQuickItem* chooser =
+            findItem(m_window->contentItem(), QStringLiteral("transformKeyframeJump"));
+        QVERIFY2(chooser, "The Inspector is missing the Transform keyframe navigator");
+        QTRY_VERIFY(chooser->isVisible() && chooser->isEnabled());
+        QTRY_COMPARE(chooser->property("count").toInt(), 2);
+        QCOMPARE(playback->positionFrames(), probe.start + FrameCount{16});
+
+        // Model refresh and a programmatic index change must not activate a row.
+        QSignalSpy activation(chooser, SIGNAL(activated(int)));
+        QVERIFY(activation.isValid());
+        QVERIFY(project->execute(edits::setTransformKeyframe(probe.id, probe.sourceIn + 18,
+                                                             VideoTransform{0.5, 0.0, 1.0, 18.0})));
+        QTRY_COMPARE(chooser->property("count").toInt(), 3);
+        QVERIFY(chooser->setProperty("currentIndex", 0));
+        QTRY_COMPARE(chooser->property("currentIndex").toInt(), 0);
+        QTest::qWait(20);
+        QCOMPARE(activation.count(), 0);
+        QCOMPARE(playback->positionFrames(), probe.start + FrameCount{16});
+        const Timeline beforeJump = project->project().timeline();
+        const QString undoBeforeJump = project->undoText();
+        const QString redoBeforeJump = project->redoText();
+        const QString label = timeline->transformKeyframeStops()
+                                  .back()
+                                  .toMap()
+                                  .value(QStringLiteral("label"))
+                                  .toString();
+
+        QQuickItem* scroll = findItem(m_window->contentItem(), QStringLiteral("inspectorScroll"));
+        QVERIFY(scroll);
+        QQuickItem* viewport =
+            qobject_cast<QQuickItem*>(scroll->property("contentItem").value<QObject*>());
+        QVERIFY(viewport);
+        QTRY_VERIFY(viewport->height() > 0 && chooser->width() > 0 && chooser->height() > 0);
+        const qreal previousY = viewport->property("contentY").toReal();
+        const auto resetScroll = qScopeGuard([&] { viewport->setProperty("contentY", previousY); });
+        const auto chooserCentre = [&] {
+            return chooser->mapToItem(viewport,
+                                      QPointF(chooser->width() / 2, chooser->height() / 2));
+        };
+        const qreal originY = viewport->property("originY").toReal();
+        const qreal maxY =
+            originY +
+            std::max<qreal>(0, viewport->property("contentHeight").toReal() - viewport->height());
+        QVERIFY(viewport->setProperty(
+            "contentY",
+            std::clamp(previousY + chooserCentre().y() - viewport->height() / 2, originY, maxY)));
+        QTRY_VERIFY(QRectF(0, 0, viewport->width(), viewport->height()).contains(chooserCentre()));
+        const auto byLabel = [&](auto&& search, QQuickItem* item) -> QQuickItem* {
+            if (!item || !item->isVisible()) {
+                return nullptr;
+            }
+            if (item->width() > 0 && item->height() > 0 &&
+                item->property("text").toString() == label) {
+                return item;
+            }
+            for (QQuickItem* child : item->childItems()) {
+                if (QQuickItem* found = search(search, child)) {
+                    return found;
+                }
+            }
+            return nullptr;
+        };
+        const auto clickLastTimecode = [&](int expectedActivations) {
+            QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centreOf(chooser));
+            QObject* popup = chooser->property("popup").value<QObject*>();
+            QVERIFY2(popup, "The Transform keyframe navigator has no popup");
+            QTRY_VERIFY2(popup->property("visible").toBool(), "The navigator popup did not open");
+            QQuickItem* popupContent =
+                qobject_cast<QQuickItem*>(popup->property("contentItem").value<QObject*>());
+            QVERIFY(popupContent);
+            QTRY_VERIFY2(byLabel(byLabel, popupContent),
+                         "The expected timecode row is not rendered");
+            QQuickItem* row = byLabel(byLabel, popupContent);
+            QVERIFY(row->window());
+            QTest::mouseClick(row->window(), Qt::LeftButton, Qt::NoModifier, centreOf(row));
+            QTRY_COMPARE(activation.count(), expectedActivations);
+            QCOMPARE(activation.back().at(0).toInt(), 2);
+            QTRY_COMPARE(chooser->property("currentIndex").toInt(), -1);
+            QTRY_COMPARE(playback->positionFrames(), probe.start + FrameCount{20});
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        };
+        clickLastTimecode(1);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        seek(17);
+        QCOMPARE(playback->positionFrames(), probe.start + FrameCount{17});
+        clickLastTimecode(2); // The same authored row must still navigate on a second click.
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(project->project().timeline(), beforeJump);
+        QCOMPARE(project->undoText(), undoBeforeJump);
+        QCOMPARE(project->redoText(), redoBeforeJump);
+
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centreOf(chooser));
+        QObject* openPopup = chooser->property("popup").value<QObject*>();
+        QVERIFY(openPopup);
+        QTRY_VERIFY(openPopup->property("visible").toBool());
+        seek(17);
+        QCOMPARE(playback->positionFrames(), probe.start + FrameCount{17});
+        QVERIFY(
+            openPopup->property("visible").toBool()); // A playhead change is not a model change.
+
+        project->undo(); // One undo removes the added key; navigation created no entry.
+        QTRY_VERIFY(!openPopup->property("visible").toBool());
+        QTRY_COMPARE(chooser->property("count").toInt(), 2);
+        QCOMPARE(playback->positionFrames(), probe.start + FrameCount{17});
+        QCOMPARE(activation.count(), 2);
+        QCOMPARE(project->project().timeline(), trimmed);
+        refuse(probe.id, source(18)); // The removed row cannot be used after refresh.
     }
 
     void transportSkipsAndSequenceMidpointKeepProjectUnchanged()

@@ -309,6 +309,12 @@ A `T · count` badge identifies transformed clips in the timeline. All actions a
 undoable. Sound, fades, scalar picture settings and opacity automation are independent.
 **Reset Picture** also removes transform and opacity curves, retaining audio/fades.
 
+**Jump to Transform keyframe** lists the authored Transform points inside the
+current trim, sorted by timeline timecode. Choose a timecode to pause playback
+and seek directly to that point. Trimming hides points outside the visible
+clip without deleting them. The chooser is unavailable on locked tracks.
+Jumping does not edit the project or add an undo step.
+
 Points use source frames at the project rate. Move, trim, split, roll and duplicate
 preserve the curve; slip exposes the transform at the newly selected source frames.
 Endpoints hold outside the first/last point. Attribute paste leaves destination

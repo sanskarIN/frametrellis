@@ -63,3 +63,39 @@ Website downloads must point to the actual published artifacts. Release
 publication and unpublication are manual owner decisions; the
 [v1.5.0 publication audit](../development/release-publication-policy.md)
 is **read-only** and cannot send a published release back to Draft.
+
+## v1.6.3 candidate preparation and manual attachment
+
+This path does not create a tag, publish a release, or automatically attach
+assets. Do not remove the DRAFT designation from `v1.6.3.md` until the exact
+candidate content and release qualification evidence have been reviewed. Keep
+the active CMake version unchanged while the notes are draft; bump it to 1.6.3
+in the same change that makes the notes final. Then qualify the exact resulting
+commit.
+An earlier commit's CI results do not qualify a later release commit.
+
+1. Freeze the release commit on protected `main`. Verify its version and notes,
+   expected CI and native Linux x64, macOS Intel and Apple Silicon checks,
+   Windows packaging and verification, and install/import/edit/export smoke
+   evidence appropriate to the release. Record any remaining platform limits;
+   do not treat a cancelled or skipped check as a pass.
+2. As the repository owner, dispatch **Prepare manual release** from `main`
+   with `v163_source_sha` set to the exact 40-character commit ID and
+   `v163_preparation_approval` set to
+   `PREPARE-v1.6.3-WINDOWS-X64-SOURCE-BUILDS`. This approves offline
+   preparation only. Verify the successful run matches protected `main`, then
+   download its unexpired `manual-release-assets` artifact. Check that its
+   `SOURCE_COMMIT.txt` is exactly the frozen commit followed by one LF.
+3. On that checkout, run
+   `python3 packaging/verify_release_assets.py --version 1.6.3 --directory release`
+   with `release` pointing to the extracted artifact's release directory, and
+   verify `SHA256SUMS.txt` with `sha256sum --check SHA256SUMS.txt` from that
+   directory. Review the assembled `release-notes.md`, source archive and
+   SBOM. Do not reuse packages from a generic Windows CI run.
+4. Only after these checks, the owner can prepare the GitHub release in the UI
+   against the verified commit and manually attach the installer, ZIP, SPDX
+   JSON, corresponding third-party sources TAR, and `SHA256SUMS.txt`. Do not
+   attach provenance or offline notes as downloadable assets, add experimental
+   installers, or mix builds. Verify the displayed target and all five uploaded
+   files before publishing the stable release. After publication, download the
+   public assets and re-check their hashes.
